@@ -8,9 +8,9 @@ This repository is the framework-free TypeScript core of the Clavia SDKs: the np
 [Effect](https://github.com/clavia-auth/clavia-js-effect)) for applications that sign people in with
 [Clavia](https://github.com/clavia-auth/clavia), an OAuth 2.1 / OpenID Connect authorization server.
 
-**Status: planned.** The SDKs are designed in clavia#224 (`docs/design/sdks.md` in clavia). Until that design
-is agreed, this repository holds its setup only; the toolchain (package, TypeScript, tests, CI) arrives with the
-first slice.
+**Status: first slice.** The SDKs are designed in clavia#224 (`docs/design/sdks.md` in clavia). The package, its
+toolchain and `@clavia-auth/core/management` are here (slice 1); sign-in, token checks, back-channel logout, step-up
+and DPoP follow in their own slices.
 
 ## Working agreements
 
@@ -31,12 +31,30 @@ first slice.
 - **Back-channel logout** (OpenID Connect Back-Channel Logout 1.0) and step-up (RFC 9470).
 - **Errors** as a closed, typed set (a discriminated union on `_tag`), so adapters map them one to one.
 
+## Layout
+
+- `src/index.ts` is `@clavia-auth/core`; `src/management/index.ts` is `@clavia-auth/core/management`. A new entry
+  point is a new key in `package.json`'s `exports`.
+- `src/errors.ts` holds `ClaviaError`, the closed union of the SDK's errors: a new error class joins it, with its
+  own `_tag`.
+- `src/clock.ts` is the clock port; the session store and the lock join it as ports with sign-in.
+- `contract/management-api.yaml` is the Management API document of the Clavia release `package.json` states
+  (`clavia.release`). `src/management/generated/` is generated from it by `npm run contract`
+  (`scripts/contract.mjs`) and committed; never edit it by hand. A newer release: set `clavia.release`, run
+  `npm run contract -- --fetch`, and read the difference in `operations.ts` (a method gone or renamed is
+  breaking).
+- `test/` holds the unit tests (Vitest, against `test/support/fake-clavia.ts`); `test/e2e/` the end-to-end tests
+  against clavia's stack (`test/e2e/README.md`), run by `npm run e2e`, not by `npm run check`.
+- Releasing is `docs/RELEASING.md`: a tag publishes on npm with provenance.
+
 ## Rules
 
 - **Standards only.** OpenID Connect Core and Discovery, RFC 9126 (PAR), RFC 9449 (DPoP), RFC 9068 (JWT access
   tokens), RFC 7662 (introspection), RFC 9470 (step-up), Back-Channel Logout 1.0. The SDK configures itself from
   the issuer and works with any conformant server; cite the section a non-obvious decision follows.
-- **No framework, no runtime lock-in.** Plain TypeScript and Promises on Web standards (`fetch`, Web Crypto), built on `oauth4webapi` and `jose`. Nothing here imports Next.js, Effect or Node-only modules without a fallback.
+- **No framework, no runtime lock-in.** Plain TypeScript and Promises on Web standards (`fetch`, Web Crypto), built on `oauth4webapi` and `jose`. Nothing here imports Next.js, Effect or Node-only modules without a fallback: `tsconfig.build.json` builds `src/` without Node.js types, so one fails the build.
+- **Server-side only.** What holds a secret refuses to be made in a browser; every outbound call is https
+  (plain http to loopback only, for development) and follows no redirect.
 - **Ports, not implementations**, for what an application owns: the session store, the lock serialising refreshes, the clock.
 - **Clavia's security invariants hold on the client side too**: PKCE (S256) always; redirect URIs and issuers
   compared exactly; a refresh token used once; secrets and tokens never logged.

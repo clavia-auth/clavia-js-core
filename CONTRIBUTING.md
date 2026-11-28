@@ -35,8 +35,15 @@ shared by every Clavia repository: the server ([clavia](https://github.com/clavi
 
 ## Setting up
 
-Node 22.12 or later, then `npm ci`. The package, its tests and its CI arrive with the first slice
-of the SDK design (clavia's `docs/design/sdks.md`); until then this repository holds its setup only.
+Node 22.12 or later, then `npm ci`.
+
+| Command                       | What it does                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------ |
+| `npm run check`               | format, lint, types and the unit tests: what CI runs                           |
+| `npm run build`               | `dist/`, as it is published                                                    |
+| `npm run contract`            | the Management API client, generated again from `contract/management-api.yaml` |
+| `npm run contract -- --fetch` | the same, after fetching the document of the release `package.json` states     |
+| `npm run e2e`                 | the end-to-end tests, against Clavia's stack (`test/e2e/README.md`)            |
 
 ## What a change must meet
 
