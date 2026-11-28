@@ -7,6 +7,8 @@ import { SignInRefused } from "./refused.js";
 /** Discovery is kept for its `max-age`, at most a day; an hour when the issuer gives none. */
 const MOST_DISCOVERY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_DISCOVERY_MS = 60 * 60 * 1000;
+/** How long a sign-out waits for the issuer to take a refresh token back. */
+const REVOCATION_TIMEOUT_MS = 5000;
 
 /** What a redeemed code gives. */
 export interface Redeemed {
@@ -148,6 +150,50 @@ export class Provider {
         },
       };
     });
+  }
+
+  /**
+   * Gives a refresh token back (RFC 7009), best effort: whatever the issuer answers, or if it does not answer
+   * within five seconds, the sign-out goes on. Nothing is logged, and the token never leaves this call.
+   */
+  async revoke(refreshToken: string): Promise<void> {
+    try {
+      const server = await this.server();
+      if (server.revocation_endpoint === undefined) {
+        return;
+      }
+      const response = await oauth.revocationRequest(server, this.#client(), this.#authentication(), refreshToken, {
+        ...this.#http(),
+        additionalParameters: { token_type_hint: "refresh_token" },
+        signal: AbortSignal.timeout(REVOCATION_TIMEOUT_MS),
+      });
+      await oauth.processRevocationResponse(response);
+    } catch {
+      // Best effort: the session is already gone here, and the token dies with its family's lifetime.
+    }
+  }
+
+  /**
+   * Where to send the browser to end its session at the issuer too (OpenID Connect RP-Initiated Logout 1.0 §2),
+   * or `null` when the issuer names no end-session endpoint or cannot be read.
+   */
+  async endSessionUrl(idToken: string, postLogoutRedirectUri: string, state: string): Promise<URL | null> {
+    let server: oauth.AuthorizationServer;
+    try {
+      server = await this.server();
+    } catch {
+      return null;
+    }
+    if (server.end_session_endpoint === undefined) {
+      return null;
+    }
+    const url = new URL(server.end_session_endpoint);
+    url.searchParams.set("id_token_hint", idToken);
+    url.searchParams.set("client_id", this.#settings.clientId);
+    url.searchParams.set("post_logout_redirect_uri", postLogoutRedirectUri);
+    url.searchParams.set("state", state);
+
+    return url;
   }
 
   async #discover(): Promise<oauth.AuthorizationServer> {
