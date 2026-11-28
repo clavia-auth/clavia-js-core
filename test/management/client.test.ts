@@ -170,6 +170,26 @@ describe("a call", () => {
     expect(Object.fromEntries(list?.url.searchParams ?? [])).toEqual({ page: "2", per_page: "5", q: "ada lovelace" });
   });
 
+  it.each([
+    ["..", (client: ReturnType<typeof setUp>["client"]) => client.users.endSession("usr_1", "..")],
+    [".", (client: ReturnType<typeof setUp>["client"]) => client.roles.unassign("rol_1", ".")],
+    ["empty", (client: ReturnType<typeof setUp>["client"]) => client.users.get("")],
+  ])("refuses a path parameter that names no one resource (%s), and sends nothing", async (_, call) => {
+    const { clavia, client } = setUp();
+
+    await expect(call(client)).rejects.toThrow(TypeError);
+    expect(clavia.seen).toHaveLength(0);
+  });
+
+  it("sends an encoded dot-segment as the literal it is", async () => {
+    const { clavia, client } = setUp();
+    clavia.on("GET", "/api/v1/users/%252e%252e", () => Response.json(USER));
+
+    await client.users.get("%2e%2e");
+
+    expect(clavia.requests("/api/v1/users/%252e%252e")).toHaveLength(1);
+  });
+
   it("reaches a Management API served under a path", async () => {
     const { clavia, client } = setUp({}, { baseUrl: "https://management.example.com/clavia/api/v1/" });
     clavia.on("GET", "/clavia/api/v1/users/usr_1", () => Response.json(USER));

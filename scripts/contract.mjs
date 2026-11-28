@@ -220,7 +220,7 @@ const call = (op) => {
   const init = [];
   const params = [];
   if (op.pathNames.length > 0) {
-    params.push(`path: { ${op.pathNames.map((name) => `${prop(name)}: ${camel(name)}`).join(", ")} }`);
+    params.push(`path: { ${op.pathNames.map((name) => `${prop(name)}: segment(${camel(name)})`).join(", ")} }`);
   }
   if (op.query !== null) {
     params.push("query");
@@ -242,7 +242,7 @@ const call = (op) => {
   init.push("signal: options?.signal");
   const helper = op.response === "json" ? "json" : op.response === "blob" ? "blob" : "empty";
 
-  return `${helper}(http.${op.method.toUpperCase()}(${quote(op.path)}, { ${init.join(", ")} }))`;
+  return `${helper}(() => http.${op.method.toUpperCase()}(${quote(op.path)}, { ${init.join(", ")} }))`;
 };
 
 const interfaces = [];
@@ -288,7 +288,7 @@ await emit(
   "operations.ts",
   `import type { Client } from "openapi-fetch";
 
-import { blob, empty, json, passThrough, type BinaryBody, type CallOptions } from "../call.js";
+import { blob, empty, json, passThrough, segment, type BinaryBody, type CallOptions } from "../call.js";
 import type { operations, paths } from "./paths.js";
 
 /** The Clavia release whose Management API this client is generated from. */

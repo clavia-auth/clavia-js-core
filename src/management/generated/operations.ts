@@ -3,7 +3,7 @@
 
 import type { Client } from "openapi-fetch";
 
-import { blob, empty, json, passThrough, type BinaryBody, type CallOptions } from "../call.js";
+import { blob, empty, json, passThrough, segment, type BinaryBody, type CallOptions } from "../call.js";
 import type { operations, paths } from "./paths.js";
 
 /** The Clavia release whose Management API this client is generated from. */
@@ -892,120 +892,131 @@ export interface ManagementOperations {
 export function managementOperations(http: Client<paths>): ManagementOperations {
   return {
     users: {
-      list: (query, options) => json(http.GET("/api/v1/users", { params: { query }, signal: options?.signal })),
-      create: (body, options) => json(http.POST("/api/v1/users", { body, signal: options?.signal })),
+      list: (query, options) => json(() => http.GET("/api/v1/users", { params: { query }, signal: options?.signal })),
+      create: (body, options) => json(() => http.POST("/api/v1/users", { body, signal: options?.signal })),
       get: (userId, options) =>
-        json(http.GET("/api/v1/users/{user_id}", { params: { path: { user_id: userId } }, signal: options?.signal })),
+        json(() =>
+          http.GET("/api/v1/users/{user_id}", {
+            params: { path: { user_id: segment(userId) } },
+            signal: options?.signal,
+          }),
+        ),
       update: (userId, body, options) =>
-        json(
+        json(() =>
           http.PATCH("/api/v1/users/{user_id}", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             body,
             signal: options?.signal,
           }),
         ),
       delete: (userId, options) =>
-        empty(
-          http.DELETE("/api/v1/users/{user_id}", { params: { path: { user_id: userId } }, signal: options?.signal }),
+        empty(() =>
+          http.DELETE("/api/v1/users/{user_id}", {
+            params: { path: { user_id: segment(userId) } },
+            signal: options?.signal,
+          }),
         ),
       resetMfa: (userId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/users/{user_id}/mfa", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             signal: options?.signal,
           }),
         ),
       sendPasswordLink: (userId, options) =>
-        json(
+        json(() =>
           http.POST("/api/v1/users/{user_id}/password-reset", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             signal: options?.signal,
           }),
         ),
       listConsents: (userId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/users/{user_id}/consents", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             signal: options?.signal,
           }),
         ),
       withdrawConsent: (userId, clientId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/users/{user_id}/consents/{client_id}", {
-            params: { path: { user_id: userId, client_id: clientId } },
+            params: { path: { user_id: segment(userId), client_id: segment(clientId) } },
             signal: options?.signal,
           }),
         ),
       listSessions: (userId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/users/{user_id}/sessions", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             signal: options?.signal,
           }),
         ),
       endSessions: (userId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/users/{user_id}/sessions", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             signal: options?.signal,
           }),
         ),
       endSession: (userId, sid, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/users/{user_id}/sessions/{sid}", {
-            params: { path: { user_id: userId, sid: sid } },
+            params: { path: { user_id: segment(userId), sid: segment(sid) } },
             signal: options?.signal,
           }),
         ),
       listIdentities: (userId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/users/{user_id}/identities", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             signal: options?.signal,
           }),
         ),
       unlinkIdentity: (userId, connection, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/users/{user_id}/identities/{connection}", {
-            params: { path: { user_id: userId, connection: connection } },
+            params: { path: { user_id: segment(userId), connection: segment(connection) } },
             signal: options?.signal,
           }),
         ),
       listPasskeys: (userId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/users/{user_id}/passkeys", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             signal: options?.signal,
           }),
         ),
       removePasskey: (userId, passkeyId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/users/{user_id}/passkeys/{passkey_id}", {
-            params: { path: { user_id: userId, passkey_id: passkeyId } },
+            params: { path: { user_id: segment(userId), passkey_id: segment(passkeyId) } },
             signal: options?.signal,
           }),
         ),
       listRoles: (userId, options) =>
-        json(
-          http.GET("/api/v1/users/{user_id}/roles", { params: { path: { user_id: userId } }, signal: options?.signal }),
+        json(() =>
+          http.GET("/api/v1/users/{user_id}/roles", {
+            params: { path: { user_id: segment(userId) } },
+            signal: options?.signal,
+          }),
         ),
       setRoles: (userId, body, options) =>
-        json(
+        json(() =>
           http.PUT("/api/v1/users/{user_id}/roles", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             body,
             signal: options?.signal,
           }),
         ),
       listPermissions: (userId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/users/{user_id}/permissions", {
-            params: { path: { user_id: userId } },
+            params: { path: { user_id: segment(userId) } },
             signal: options?.signal,
           }),
         ),
       import: (body, query, options) =>
-        json(
+        json(() =>
           http.POST("/api/v1/jobs/users-imports", {
             params: { query },
             body: body as never,
@@ -1015,55 +1026,57 @@ export function managementOperations(http: Client<paths>): ManagementOperations 
           }),
         ),
       export: (query, options) =>
-        json(http.POST("/api/v1/jobs/users-exports", { params: { query }, signal: options?.signal })),
+        json(() => http.POST("/api/v1/jobs/users-exports", { params: { query }, signal: options?.signal })),
       getJobOutput: (jobId, options) =>
-        blob(
+        blob(() =>
           http.GET("/api/v1/jobs/{job_id}/output", {
-            params: { path: { job_id: jobId } },
+            params: { path: { job_id: segment(jobId) } },
             parseAs: "blob",
             signal: options?.signal,
           }),
         ),
       getJob: (jobId, options) =>
-        json(http.GET("/api/v1/jobs/{job_id}", { params: { path: { job_id: jobId } }, signal: options?.signal })),
+        json(() =>
+          http.GET("/api/v1/jobs/{job_id}", { params: { path: { job_id: segment(jobId) } }, signal: options?.signal }),
+        ),
     },
     clients: {
-      list: (query, options) => json(http.GET("/api/v1/clients", { params: { query }, signal: options?.signal })),
-      create: (body, options) => json(http.POST("/api/v1/clients", { body, signal: options?.signal })),
+      list: (query, options) => json(() => http.GET("/api/v1/clients", { params: { query }, signal: options?.signal })),
+      create: (body, options) => json(() => http.POST("/api/v1/clients", { body, signal: options?.signal })),
       get: (clientId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/clients/{client_id}", {
-            params: { path: { client_id: clientId } },
+            params: { path: { client_id: segment(clientId) } },
             signal: options?.signal,
           }),
         ),
       update: (clientId, body, options) =>
-        json(
+        json(() =>
           http.PATCH("/api/v1/clients/{client_id}", {
-            params: { path: { client_id: clientId } },
+            params: { path: { client_id: segment(clientId) } },
             body,
             signal: options?.signal,
           }),
         ),
       delete: (clientId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/clients/{client_id}", {
-            params: { path: { client_id: clientId } },
+            params: { path: { client_id: segment(clientId) } },
             signal: options?.signal,
           }),
         ),
       getLogo: (clientId, options) =>
-        blob(
+        blob(() =>
           http.GET("/api/v1/clients/{client_id}/logo", {
-            params: { path: { client_id: clientId } },
+            params: { path: { client_id: segment(clientId) } },
             parseAs: "blob",
             signal: options?.signal,
           }),
         ),
       setLogo: (clientId, body, options) =>
-        empty(
+        empty(() =>
           http.PUT("/api/v1/clients/{client_id}/logo", {
-            params: { path: { client_id: clientId } },
+            params: { path: { client_id: segment(clientId) } },
             body: body as never,
             bodySerializer: passThrough,
             headers: { "Content-Type": body.type },
@@ -1071,247 +1084,270 @@ export function managementOperations(http: Client<paths>): ManagementOperations 
           }),
         ),
       removeLogo: (clientId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/clients/{client_id}/logo", {
-            params: { path: { client_id: clientId } },
+            params: { path: { client_id: segment(clientId) } },
             signal: options?.signal,
           }),
         ),
       rotateSecret: (clientId, options) =>
-        json(
+        json(() =>
           http.POST("/api/v1/clients/{client_id}/rotate-secret", {
-            params: { path: { client_id: clientId } },
+            params: { path: { client_id: segment(clientId) } },
             signal: options?.signal,
           }),
         ),
       setConnections: (clientId, body, options) =>
-        json(
+        json(() =>
           http.PUT("/api/v1/clients/{client_id}/connections", {
-            params: { path: { client_id: clientId } },
+            params: { path: { client_id: segment(clientId) } },
             body,
             signal: options?.signal,
           }),
         ),
     },
     connections: {
-      list: (options) => json(http.GET("/api/v1/connections", { signal: options?.signal })),
-      create: (body, options) => json(http.POST("/api/v1/connections", { body, signal: options?.signal })),
+      list: (options) => json(() => http.GET("/api/v1/connections", { signal: options?.signal })),
+      create: (body, options) => json(() => http.POST("/api/v1/connections", { body, signal: options?.signal })),
       refreshMetadata: (name, options) =>
-        json(
+        json(() =>
           http.POST("/api/v1/connections/{name}/refresh-metadata", {
-            params: { path: { name: name } },
+            params: { path: { name: segment(name) } },
             signal: options?.signal,
           }),
         ),
       get: (name, options) =>
-        json(http.GET("/api/v1/connections/{name}", { params: { path: { name: name } }, signal: options?.signal })),
+        json(() =>
+          http.GET("/api/v1/connections/{name}", {
+            params: { path: { name: segment(name) } },
+            signal: options?.signal,
+          }),
+        ),
       update: (name, body, options) =>
-        json(
-          http.PATCH("/api/v1/connections/{name}", { params: { path: { name: name } }, body, signal: options?.signal }),
+        json(() =>
+          http.PATCH("/api/v1/connections/{name}", {
+            params: { path: { name: segment(name) } },
+            body,
+            signal: options?.signal,
+          }),
         ),
       delete: (name, options) =>
-        empty(http.DELETE("/api/v1/connections/{name}", { params: { path: { name: name } }, signal: options?.signal })),
+        empty(() =>
+          http.DELETE("/api/v1/connections/{name}", {
+            params: { path: { name: segment(name) } },
+            signal: options?.signal,
+          }),
+        ),
     },
     resourceServers: {
       list: (query, options) =>
-        json(http.GET("/api/v1/resource-servers", { params: { query }, signal: options?.signal })),
-      create: (body, options) => json(http.POST("/api/v1/resource-servers", { body, signal: options?.signal })),
+        json(() => http.GET("/api/v1/resource-servers", { params: { query }, signal: options?.signal })),
+      create: (body, options) => json(() => http.POST("/api/v1/resource-servers", { body, signal: options?.signal })),
       get: (resourceServerId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/resource-servers/{resource_server_id}", {
-            params: { path: { resource_server_id: resourceServerId } },
+            params: { path: { resource_server_id: segment(resourceServerId) } },
             signal: options?.signal,
           }),
         ),
       update: (resourceServerId, body, options) =>
-        json(
+        json(() =>
           http.PATCH("/api/v1/resource-servers/{resource_server_id}", {
-            params: { path: { resource_server_id: resourceServerId } },
+            params: { path: { resource_server_id: segment(resourceServerId) } },
             body,
             signal: options?.signal,
           }),
         ),
       delete: (resourceServerId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/resource-servers/{resource_server_id}", {
-            params: { path: { resource_server_id: resourceServerId } },
+            params: { path: { resource_server_id: segment(resourceServerId) } },
             signal: options?.signal,
           }),
         ),
       getAuthorization: (resourceServerId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/resource-servers/{resource_server_id}/authorization", {
-            params: { path: { resource_server_id: resourceServerId } },
+            params: { path: { resource_server_id: segment(resourceServerId) } },
             signal: options?.signal,
           }),
         ),
       putAuthorization: (resourceServerId, body, options) =>
-        json(
+        json(() =>
           http.PUT("/api/v1/resource-servers/{resource_server_id}/authorization", {
-            params: { path: { resource_server_id: resourceServerId } },
+            params: { path: { resource_server_id: segment(resourceServerId) } },
             body,
             signal: options?.signal,
           }),
         ),
       deleteAuthorization: (resourceServerId, query, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/resource-servers/{resource_server_id}/authorization", {
-            params: { path: { resource_server_id: resourceServerId }, query },
+            params: { path: { resource_server_id: segment(resourceServerId) }, query },
             signal: options?.signal,
           }),
         ),
       listAuthorizationModels: (resourceServerId, query, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/resource-servers/{resource_server_id}/authorization/models", {
-            params: { path: { resource_server_id: resourceServerId }, query },
+            params: { path: { resource_server_id: segment(resourceServerId) }, query },
             signal: options?.signal,
           }),
         ),
       listRelationships: (resourceServerId, query, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/resource-servers/{resource_server_id}/authorization/relationships", {
-            params: { path: { resource_server_id: resourceServerId }, query },
+            params: { path: { resource_server_id: segment(resourceServerId) }, query },
             signal: options?.signal,
           }),
         ),
       evaluateAuthorization: (resourceServerId, body, options) =>
-        json(
+        json(() =>
           http.POST("/api/v1/resource-servers/{resource_server_id}/authorization/evaluation", {
-            params: { path: { resource_server_id: resourceServerId } },
+            params: { path: { resource_server_id: segment(resourceServerId) } },
             body,
             signal: options?.signal,
           }),
         ),
     },
     roles: {
-      list: (query, options) => json(http.GET("/api/v1/roles", { params: { query }, signal: options?.signal })),
-      create: (body, options) => json(http.POST("/api/v1/roles", { body, signal: options?.signal })),
+      list: (query, options) => json(() => http.GET("/api/v1/roles", { params: { query }, signal: options?.signal })),
+      create: (body, options) => json(() => http.POST("/api/v1/roles", { body, signal: options?.signal })),
       get: (roleId, options) =>
-        json(http.GET("/api/v1/roles/{role_id}", { params: { path: { role_id: roleId } }, signal: options?.signal })),
+        json(() =>
+          http.GET("/api/v1/roles/{role_id}", {
+            params: { path: { role_id: segment(roleId) } },
+            signal: options?.signal,
+          }),
+        ),
       update: (roleId, body, options) =>
-        json(
+        json(() =>
           http.PATCH("/api/v1/roles/{role_id}", {
-            params: { path: { role_id: roleId } },
+            params: { path: { role_id: segment(roleId) } },
             body,
             signal: options?.signal,
           }),
         ),
       delete: (roleId, options) =>
-        empty(
-          http.DELETE("/api/v1/roles/{role_id}", { params: { path: { role_id: roleId } }, signal: options?.signal }),
+        empty(() =>
+          http.DELETE("/api/v1/roles/{role_id}", {
+            params: { path: { role_id: segment(roleId) } },
+            signal: options?.signal,
+          }),
         ),
       listUsers: (roleId, query, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/roles/{role_id}/users", {
-            params: { path: { role_id: roleId }, query },
+            params: { path: { role_id: segment(roleId) }, query },
             signal: options?.signal,
           }),
         ),
       assign: (roleId, body, options) =>
-        empty(
+        empty(() =>
           http.POST("/api/v1/roles/{role_id}/users", {
-            params: { path: { role_id: roleId } },
+            params: { path: { role_id: segment(roleId) } },
             body,
             signal: options?.signal,
           }),
         ),
       unassign: (roleId, userId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/roles/{role_id}/users/{user_id}", {
-            params: { path: { role_id: roleId, user_id: userId } },
+            params: { path: { role_id: segment(roleId), user_id: segment(userId) } },
             signal: options?.signal,
           }),
         ),
     },
     signingKeys: {
-      list: (options) => json(http.GET("/api/v1/signing-keys", { signal: options?.signal })),
-      rotate: (options) => json(http.POST("/api/v1/signing-keys/rotate", { signal: options?.signal })),
+      list: (options) => json(() => http.GET("/api/v1/signing-keys", { signal: options?.signal })),
+      rotate: (options) => json(() => http.POST("/api/v1/signing-keys/rotate", { signal: options?.signal })),
     },
     samlKeys: {
-      list: (options) => json(http.GET("/api/v1/saml-keys", { signal: options?.signal })),
-      rotate: (options) => json(http.POST("/api/v1/saml-keys/rotate", { signal: options?.signal })),
+      list: (options) => json(() => http.GET("/api/v1/saml-keys", { signal: options?.signal })),
+      rotate: (options) => json(() => http.POST("/api/v1/saml-keys/rotate", { signal: options?.signal })),
     },
     initialAccessTokens: {
       list: (query, options) =>
-        json(http.GET("/api/v1/initial-access-tokens", { params: { query }, signal: options?.signal })),
-      issue: (body, options) => json(http.POST("/api/v1/initial-access-tokens", { body, signal: options?.signal })),
+        json(() => http.GET("/api/v1/initial-access-tokens", { params: { query }, signal: options?.signal })),
+      issue: (body, options) =>
+        json(() => http.POST("/api/v1/initial-access-tokens", { body, signal: options?.signal })),
       revoke: (initialAccessTokenId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/initial-access-tokens/{initial_access_token_id}", {
-            params: { path: { initial_access_token_id: initialAccessTokenId } },
+            params: { path: { initial_access_token_id: segment(initialAccessTokenId) } },
             signal: options?.signal,
           }),
         ),
     },
     provisioningTokens: {
       list: (query, options) =>
-        json(http.GET("/api/v1/provisioning-tokens", { params: { query }, signal: options?.signal })),
-      issue: (body, options) => json(http.POST("/api/v1/provisioning-tokens", { body, signal: options?.signal })),
+        json(() => http.GET("/api/v1/provisioning-tokens", { params: { query }, signal: options?.signal })),
+      issue: (body, options) => json(() => http.POST("/api/v1/provisioning-tokens", { body, signal: options?.signal })),
       get: (provisioningTokenId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/provisioning-tokens/{provisioning_token_id}", {
-            params: { path: { provisioning_token_id: provisioningTokenId } },
+            params: { path: { provisioning_token_id: segment(provisioningTokenId) } },
             signal: options?.signal,
           }),
         ),
       revoke: (provisioningTokenId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/provisioning-tokens/{provisioning_token_id}", {
-            params: { path: { provisioning_token_id: provisioningTokenId } },
+            params: { path: { provisioning_token_id: segment(provisioningTokenId) } },
             signal: options?.signal,
           }),
         ),
     },
     webhooks: {
-      list: (options) => json(http.GET("/api/v1/webhooks", { signal: options?.signal })),
-      create: (body, options) => json(http.POST("/api/v1/webhooks", { body, signal: options?.signal })),
+      list: (options) => json(() => http.GET("/api/v1/webhooks", { signal: options?.signal })),
+      create: (body, options) => json(() => http.POST("/api/v1/webhooks", { body, signal: options?.signal })),
       get: (webhookId, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/webhooks/{webhook_id}", {
-            params: { path: { webhook_id: webhookId } },
+            params: { path: { webhook_id: segment(webhookId) } },
             signal: options?.signal,
           }),
         ),
       update: (webhookId, body, options) =>
-        json(
+        json(() =>
           http.PATCH("/api/v1/webhooks/{webhook_id}", {
-            params: { path: { webhook_id: webhookId } },
+            params: { path: { webhook_id: segment(webhookId) } },
             body,
             signal: options?.signal,
           }),
         ),
       delete: (webhookId, options) =>
-        empty(
+        empty(() =>
           http.DELETE("/api/v1/webhooks/{webhook_id}", {
-            params: { path: { webhook_id: webhookId } },
+            params: { path: { webhook_id: segment(webhookId) } },
             signal: options?.signal,
           }),
         ),
       rotateSecret: (webhookId, options) =>
-        json(
+        json(() =>
           http.POST("/api/v1/webhooks/{webhook_id}/rotate-secret", {
-            params: { path: { webhook_id: webhookId } },
+            params: { path: { webhook_id: segment(webhookId) } },
             signal: options?.signal,
           }),
         ),
       test: (webhookId, options) =>
-        empty(
+        empty(() =>
           http.POST("/api/v1/webhooks/{webhook_id}/test", {
-            params: { path: { webhook_id: webhookId } },
+            params: { path: { webhook_id: segment(webhookId) } },
             signal: options?.signal,
           }),
         ),
       listDeliveries: (webhookId, query, options) =>
-        json(
+        json(() =>
           http.GET("/api/v1/webhooks/{webhook_id}/deliveries", {
-            params: { path: { webhook_id: webhookId }, query },
+            params: { path: { webhook_id: segment(webhookId) }, query },
             signal: options?.signal,
           }),
         ),
     },
     audit: {
       listEvents: (query, options) =>
-        json(http.GET("/api/v1/audit-events", { params: { query }, signal: options?.signal })),
+        json(() => http.GET("/api/v1/audit-events", { params: { query }, signal: options?.signal })),
     },
   };
 }

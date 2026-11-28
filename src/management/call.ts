@@ -12,7 +12,20 @@ export interface CallOptions {
 /** A body the API takes as bytes or text in one content type (an `application/x-ndjson` import). */
 export type BinaryBody = Blob | ArrayBuffer | Uint8Array | string;
 
-type Answer<T> = Promise<{ data?: T; error?: unknown; response: Response }>;
+type Answer<T> = () => Promise<{ data?: T; error?: unknown; response: Response }>;
+
+/**
+ * A path parameter, refused when it would not name one resource: empty, or a dot-segment (`.`, `..`) that URL
+ * parsing removes (RFC 3986 §5.2.4), so `users.endSession(id, "..")` would reach `DELETE …/sessions` and end
+ * every session. Everything else is percent-encoded into its one segment.
+ */
+export function segment(value: string): string {
+  if (typeof value !== "string" || value === "" || value === "." || value === "..") {
+    throw new TypeError(`A path parameter must name one resource: ${JSON.stringify(value)} does not.`);
+  }
+
+  return value;
+}
 
 /** A JSON answer. */
 export async function json<T>(answer: Answer<T>): Promise<T> {
@@ -45,8 +58,10 @@ export function passThrough(body: unknown): BodyInit {
 }
 
 async function settle<T>(answer: Answer<T>): Promise<{ data?: T }> {
+  // A refused argument (segment) rejects as the TypeError it is, before anything is sent.
+  const pending = answer();
   try {
-    return await answer;
+    return await pending;
   } catch (cause) {
     throw unreachable(cause);
   }
