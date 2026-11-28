@@ -1,0 +1,78 @@
+{
+  "name": "@clavia-auth/core",
+  "version": "0.0.0",
+  "description": "The framework-free TypeScript core of the Clavia SDKs: a typed Management API client, and later sign-in and token checks.",
+  "license": "BSD-3-Clause",
+  "author": "Phayne Limited (https://phayne.io)",
+  "homepage": "https://github.com/clavia-auth/clavia-js-core#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/clavia-auth/clavia-js-core.git"
+  },
+  "bugs": {
+    "url": "https://github.com/clavia-auth/clavia-js-core/issues"
+  },
+  "keywords": [
+    "clavia",
+    "oauth",
+    "openid-connect",
+    "management-api",
+    "sdk"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./management": {
+      "types": "./dist/management/index.d.ts",
+      "default": "./dist/management/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "clavia": {
+    "release": "0.6.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "contract": "node scripts/contract.mjs",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "e2e": "vitest run --config vitest.e2e.config.ts",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "oauth4webapi": "^3.8.9",
+    "openapi-fetch": "^0.17.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
+    "eslint": "^10.16.0",
+    "openapi-typescript": "^7.13.0",
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "undici": "^7.30.2",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
+  }
+}

@@ -1,5 +1,4 @@
-# Weekly update pull requests, grouped so a week's updates are one review. The npm ecosystem
-# joins when the package does (with the first slice).
+# Weekly update pull requests, grouped so a week's updates are one review.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -11,3 +10,14 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: ["area: sdk"]
+    groups:
+      development:
+        dependency-type: development
+      production:
+        dependency-type: production
