@@ -37,7 +37,12 @@ and DPoP follow in their own slices.
   point is a new key in `package.json`'s `exports`.
 - `src/errors.ts` holds `ClaviaError`, the closed union of the SDK's errors: a new error class joins it, with its
   own `_tag`.
-- `src/clock.ts` is the clock port; the session store and the lock join it as ports with sign-in.
+- `src/clock.ts` is the clock port. `src/session/` holds what sign-in stands on: the values (`values.ts`), the
+  store ports (`ports.ts`: a store sees sealed records and handle digests only, and its `exclusively()` is the lock
+  serialising refreshes), handles (`handle.ts`), sealing (`sealing.ts`, AES-256-GCM on Web Crypto, internal) and
+  the in-memory stores (`memory.ts`, refused in production).
+- `src/testing/` is `@clavia-auth/core/testing`: the store contracts (`SessionStoreContract`,
+  `AttemptStoreContract`), as cases any test runner runs. Every store, the SDK's and an application's, passes them.
 - `contract/management-api.yaml` is the Management API document of the Clavia release `package.json` states
   (`clavia.release`). `src/management/generated/` is generated from it by `npm run contract`
   (`scripts/contract.mjs`) and committed; never edit it by hand. A newer release: set `clavia.release`, run
