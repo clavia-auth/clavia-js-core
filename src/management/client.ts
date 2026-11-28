@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
 
 import { type Clock, systemClock } from "../clock.js";
+import { refuseInBrowser, secureUrl } from "../urls.js";
 import { refusal, unreachable } from "./error.js";
 import { managementOperations, type ManagementOperations, type ManagementScope } from "./generated/operations.js";
 import type { paths } from "./generated/paths.js";
@@ -71,9 +72,7 @@ export type ManagementClient = ManagementOperations;
  * ```
  */
 export function createManagementClient(options: ManagementClientOptions): ManagementClient {
-  if (typeof (globalThis as { document?: unknown }).document !== "undefined") {
-    throw new TypeError("createManagementClient holds a client secret and runs on a server only, not in a browser.");
-  }
+  refuseInBrowser("createManagementClient");
   const issuer = secureUrl(options.issuer, "issuer");
   const baseUrl = secureUrl(options.baseUrl, "baseUrl");
   const path = baseUrl.pathname.replace(/\/+$/, "");
@@ -156,23 +155,4 @@ async function body(response: Response): Promise<unknown> {
   } catch {
     return null;
   }
-}
-
-/** https, or http to a loopback address in development; never credentials or a fragment in it. */
-function secureUrl(value: string | URL, name: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new TypeError(`${name} is not a URL.`);
-  }
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    throw new TypeError(`${name} must be https (plain http only to localhost): ${url.origin}.`);
-  }
-  if (url.username !== "" || url.password !== "" || url.hash !== "") {
-    throw new TypeError(`${name} must carry no credentials and no fragment.`);
-  }
-
-  return url;
 }
