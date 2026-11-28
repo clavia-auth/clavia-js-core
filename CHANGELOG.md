@@ -7,39 +7,48 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+Sign-in for a backend, on the core alone: an application signs people in with Clavia, keeps their session on
+the server, and refreshes its access token without ever presenting a refresh token twice, across every process
+it runs. Tested against Clavia 0.6.1 and `edge`, with a real browser, by an example application running as two
+processes. The Management API client is unchanged, still generated from Clavia 0.6.1.
+
 ### Added
 
-- The ports sign-in stands on: `SessionStore` (with `exclusively()`, the lock that serialises refreshes) and
-  `AttemptStore`, and the values they keep (`Session`, `TokenSet`, `Person`, `SignInAttempt`). A store sees
-  sealed records and handle digests only.
-- `memorySessionStore` and `memoryAttemptStore`, for tests and a single development process; refused in
-  production.
-- `@clavia-auth/core/testing`: `SessionStoreContract` and `AttemptStoreContract`, the cases an application's own
-  store must pass, for any test runner.
-- `@clavia-auth/core/redis`: `redisSessionStore` and `redisAttemptStore`, the stores to run in production, shared
-  by every process: the lock serialising refreshes across them, and the `sid` and `sub` indexes. On `ioredis` (an
-  optional peer dependency); a standalone Redis or Sentinel 7.0 or later.
-- `createClavia` and its `handle(request)`: sign-in as a backend for frontend, on the Fetch API.
-  `GET /auth/sign-in` sends the browser to the issuer: PKCE (S256), `state` and `nonce` always, and a pushed
-  authorization request (RFC 9126) whenever the issuer offers one. `GET /auth/callback` completes it: the
-  callback is honoured once, and only for the browser that started it. RFC 9207's `iss` is checked when
-  advertised, the ID token by the issuer's keys (OpenID Connect Core §3.1.3.7), and userinfo's `sub` against
-  it. The session is kept behind a new 256-bit handle in a `__Host-` cookie. A `return_to` that is not a local
-  path is refused.
-- `SignInRefused` (`unknown_attempt`, `access_denied`, `provider_error`, `unreachable`), in the `ClaviaError`
-  union. The issuer's error description never reaches a page; `signInFailed` replaces the default page.
-- `fakeProvider` in `@clavia-auth/core/testing`: an OpenID Connect provider for tests. It issues real signed
-  tokens, and can be told to answer wrongly.
-- `POST /auth/sign-out`: the session ended, its refresh token given back (RFC 7009, best effort), and the browser
-  sent to the issuer to end its session there too (RP-Initiated Logout), then to `signedOutPath` (a new option,
-  `/` by default, to register as a post-logout redirect URI). A request whose `Origin` is not the application's
-  is refused and changes nothing; there is no `GET` sign-out. The fake provider serves revocation.
-- `clavia.session(request)`: the person signed in, their scopes and the application's data, never a token. A
-  session ends past its absolute lifetime or after its idle lifetime unused.
-- `clavia.accessToken(request)`: the session's access token, refreshed first within a minute of its expiry.
-  Refreshes are serialised under the session's lock and read the session again, so requests in parallel make
-  one refresh and none presents a spent refresh token. A refused refresh token ends the session (`null`); any
-  other failure throws and keeps it. `fakeProvider` grants refreshes, rotating refresh tokens, and counts them.
+- **Sign-in** (`createClavia`, and `handle(request)` on the Fetch API's `Request` and `Response`):
+  - `GET /auth/sign-in` sends the browser to the issuer, with PKCE (S256), `state` and `nonce`, through a pushed
+    authorization request (RFC 9126) whenever the issuer offers one. Only a local `return_to` is accepted.
+  - `GET /auth/callback` completes it: honoured once, and only for the browser that started it. It checks RFC
+    9207's `iss` when advertised, the ID token by the issuer's keys (OpenID Connect Core §3.1.3.7), and that
+    userinfo names the same person.
+  - `POST /auth/sign-out` ends the session, gives its refresh token back (RFC 7009, best effort), and sends the
+    browser to the issuer to sign out there too, then to `signedOutPath` (a new option, `/` by default, to
+    register at Clavia as a post-logout redirect URI).
+- **The session** (`clavia.session(request)`): the person, their scopes and the application's own data, never a
+  token. A session ends past its absolute lifetime, or after its idle lifetime unused.
+- **The access token** (`clavia.accessToken(request)`), refreshed within a minute of its expiry, under the
+  session's lock: requests in parallel make one refresh between them. A refresh token the issuer refuses ends
+  the session (`null`); any other failure throws and keeps it.
+- **Stores** for sessions and sign-in attempts, behind two ports (`SessionStore`, `AttemptStore`) an application
+  can implement for its own database:
+  - `@clavia-auth/core/redis`: `redisSessionStore` and `redisAttemptStore`, for production, on `ioredis` (an
+    optional peer dependency), with a standalone Redis or Sentinel 7.0 or later;
+  - `memorySessionStore` and `memoryAttemptStore`, for tests and a single development process.
+- **Errors**: `SignInRefused` (`unknown_attempt`, `access_denied`, `provider_error`, `unreachable`) joins the
+  `ClaviaError` union. `signInFailed` replaces the default failure page.
+- **`@clavia-auth/core/testing`**, for applications and the framework packages:
+  - `SessionStoreContract` and `AttemptStoreContract`, the cases an application's own store must pass, for any
+    test runner;
+  - `fakeProvider`, an OpenID Connect provider for tests: it issues real signed tokens, grants and counts
+    refreshes, serves revocation, and can be told to answer wrongly.
+
+### Security
+
+- Sessions live on the server, sealed with AES-256-GCM. The browser holds only a 256-bit handle, in a `__Host-`
+  cookie; the store keeps the handle's SHA-256, never the handle, so a leaked store opens no session.
+- The issuer's error descriptions never reach a page. A sign-out from another origin is refused and changes
+  nothing.
 
 ## [0.1.0] - 2026-11-28
 
@@ -62,5 +71,6 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/clavia-auth/clavia-js-core/releases/tag/v0.1.0
