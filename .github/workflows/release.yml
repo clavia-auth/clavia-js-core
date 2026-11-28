@@ -67,8 +67,9 @@ jobs:
           grep -qE "^## \[${VERSION//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md \
             || { echo "::error::CHANGELOG.md has no '## [${VERSION}] - <date>' section."; exit 1; }
 
-  # npm, with a provenance statement tying the package to this workflow run (id-token). The token is the
-  # NPM_TOKEN secret, until the package trusts this workflow as its publisher (docs/RELEASING.md).
+  # npm, with a provenance statement tying the package to this workflow run (id-token). It authenticates with
+  # the NPM_TOKEN secret while there is one; once the package trusts this workflow as its publisher and the
+  # secret is deleted, npm takes the workflow's OpenID Connect identity instead (docs/RELEASING.md).
   npm:
     name: Publish on npm
     needs: verify
@@ -79,18 +80,25 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
+      # No registry-url: setup-node would write an .npmrc that reads NODE_AUTH_TOKEN, empty once the secret
+      # is gone. The token, when there is one, is set in the Publish step.
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
       - run: npm install -g npm@11
       - run: npm ci
       - run: npm run build
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
+          if [ -n "${NPM_TOKEN}" ]; then
+            npm config set "//registry.npmjs.org/:_authToken" "${NPM_TOKEN}"
+          else
+            echo "No NPM_TOKEN: publishing as the trusted publisher (OpenID Connect)."
+          fi
           tag=latest
           [ "${PRERELEASE}" = "true" ] && tag=next
           npm publish --provenance --access public --tag "${tag}"
