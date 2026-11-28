@@ -19,6 +19,17 @@ the Clavia release it is generated from and tested against.
 - `@clavia-auth/core/redis`: `redisSessionStore` and `redisAttemptStore`, the stores to run in production, shared
   by every process: the lock serialising refreshes across them, and the `sid` and `sub` indexes. On `ioredis` (an
   optional peer dependency); a standalone Redis or Sentinel 7.0 or later.
+- `createClavia` and its `handle(request)`: sign-in as a backend for frontend, on the Fetch API.
+  `GET /auth/sign-in` sends the browser to the issuer: PKCE (S256), `state` and `nonce` always, and a pushed
+  authorization request (RFC 9126) whenever the issuer offers one. `GET /auth/callback` completes it: the
+  callback is honoured once, and only for the browser that started it. RFC 9207's `iss` is checked when
+  advertised, the ID token by the issuer's keys (OpenID Connect Core §3.1.3.7), and userinfo's `sub` against
+  it. The session is kept behind a new 256-bit handle in a `__Host-` cookie. A `return_to` that is not a local
+  path is refused.
+- `SignInRefused` (`unknown_attempt`, `access_denied`, `provider_error`, `unreachable`), in the `ClaviaError`
+  union. The issuer's error description never reaches a page; `signInFailed` replaces the default page.
+- `fakeProvider` in `@clavia-auth/core/testing`: an OpenID Connect provider for tests. It issues real signed
+  tokens, and can be told to answer wrongly.
 
 ## [0.1.0] - 2026-11-28
 
