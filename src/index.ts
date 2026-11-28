@@ -33,4 +33,5 @@ export {
 export { memoryAttemptStore, memorySessionStore, type MemoryStoreOptions } from "./session/memory.js";
 export { type Clavia, createClavia, SIGN_IN_ATTEMPT_LIFETIME } from "./sign-in/clavia.js";
 export type { ClaviaOptions, SignInDecision } from "./sign-in/options.js";
+export type { CurrentSession } from "./sign-in/session.js";
 export { isSignInRefused, SignInRefused, type SignInRefusal } from "./sign-in/refused.js";
