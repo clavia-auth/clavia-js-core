@@ -24,6 +24,11 @@ export default defineConfig([
     rules: { "no-console": "off" },
   },
   {
+    // The example is an application: it says it listens, and logs a failed request by its kind alone.
+    files: ["examples/**/*.ts"],
+    rules: { "no-console": "off" },
+  },
+  {
     files: ["test/**/*.ts"],
     rules: { "@typescript-eslint/require-await": "off", "@typescript-eslint/no-non-null-assertion": "off" },
   },

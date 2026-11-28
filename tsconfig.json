@@ -12,7 +12,13 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": ["node"],
+    // The example imports the package by its name, as an application does: checked against the sources here,
+    // run against the build (dist) by Node.js.
+    "paths": {
+      "@clavia-auth/core": ["./src/index.ts"],
+      "@clavia-auth/core/*": ["./src/*/index.ts"]
+    }
   },
-  "include": ["src", "test", "*.ts"]
+  "include": ["src", "test", "examples", "*.ts"]
 }
