@@ -17,11 +17,11 @@ Every SDK follows the standards only, configures itself from the issuer, and dep
 
 ## The Clavia SDKs
 
-| Repository | Package | For |
-|---|---|---|
-| [clavia-js-core](https://github.com/clavia-auth/clavia-js-core) | `@clavia-auth/core` | Any JavaScript or TypeScript backend; the base of the others |
-| [clavia-js-next](https://github.com/clavia-auth/clavia-js-next) | `@clavia-auth/next` | Next.js App Router applications |
-| [clavia-js-effect](https://github.com/clavia-auth/clavia-js-effect) | `@clavia-auth/effect` | Effect applications |
+| Repository                                                          | Package               | For                                                          |
+| ------------------------------------------------------------------- | --------------------- | ------------------------------------------------------------ |
+| [clavia-js-core](https://github.com/clavia-auth/clavia-js-core)     | `@clavia-auth/core`   | Any JavaScript or TypeScript backend; the base of the others |
+| [clavia-js-next](https://github.com/clavia-auth/clavia-js-next)     | `@clavia-auth/next`   | Next.js App Router applications                              |
+| [clavia-js-effect](https://github.com/clavia-auth/clavia-js-effect) | `@clavia-auth/effect` | Effect applications                                          |
 
 [Clavia](https://github.com/clavia-auth/clavia) is an open-source OAuth 2.1 / OpenID Connect authorization server.
 
