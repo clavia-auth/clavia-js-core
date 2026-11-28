@@ -47,6 +47,15 @@ Node 22.12 or later, then `npm ci`.
 | `npm run contract -- --fetch` | the same, after fetching the document of the release `package.json` states     |
 | `npm run e2e`                 | the end-to-end tests, against Clavia's stack (`test/e2e/README.md`)            |
 
+The Redis stores' tests run only with a Redis of their own; without `CLAVIA_TEST_REDIS_URL` they are skipped.
+Never point them at a Redis holding data you keep:
+
+```bash
+docker run -d --rm --name clavia-js-core-test-redis -p 16379:6379 redis:7-alpine
+CLAVIA_TEST_REDIS_URL=redis://127.0.0.1:16379/15 npm run check
+docker stop clavia-js-core-test-redis
+```
+
 ## What a change must meet
 
 - `npm run check` and `npm run build` are green.

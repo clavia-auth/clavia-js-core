@@ -43,6 +43,10 @@ and DPoP follow in their own slices.
   the in-memory stores (`memory.ts`, refused in production).
 - `src/testing/` is `@clavia-auth/core/testing`: the store contracts (`SessionStoreContract`,
   `AttemptStoreContract`), as cases any test runner runs. Every store, the SDK's and an application's, passes them.
+- `src/redis/` is `@clavia-auth/core/redis`: the Redis stores. The client is typed structurally (`RedisClient`,
+  `ioredis`'s `call()`) so no Node.js types reach the build; every multi-key write is a Lua script. Its tests
+  (`test/redis`) need `CLAVIA_TEST_REDIS_URL` (a Redis of their own, never a development one) and are skipped without
+  it; CI runs them against a Redis service.
 - `contract/management-api.yaml` is the Management API document of the Clavia release `package.json` states
   (`clavia.release`). `src/management/generated/` is generated from it by `npm run contract`
   (`scripts/contract.mjs`) and committed; never edit it by hand. A newer release: set `clavia.release`, run

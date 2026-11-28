@@ -30,6 +30,10 @@
       "types": "./dist/management/index.d.ts",
       "default": "./dist/management/index.js"
     },
+    "./redis": {
+      "types": "./dist/redis/index.d.ts",
+      "default": "./dist/redis/index.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
@@ -67,10 +71,19 @@
     "oauth4webapi": "^3.8.9",
     "openapi-fetch": "^0.17.0"
   },
+  "peerDependencies": {
+    "ioredis": "^5.0.0 || ^6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "ioredis": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.7",
     "eslint": "^10.16.0",
+    "ioredis": "^6.1.0",
     "openapi-typescript": "^7.13.0",
     "prettier": "^3.10.1",
     "typescript": "^5.9.3",
