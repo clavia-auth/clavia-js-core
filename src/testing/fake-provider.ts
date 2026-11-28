@@ -1,0 +1,354 @@
+// A fake OpenID Connect provider, answering through the `fetch` port, for the tests of the core and of its
+// adapters: discovery, pushed authorization requests, the authorization endpoint (as a browser would reach it,
+// through `authorize()`), the token endpoint, userinfo and the JWKS, with an ES256 key it holds. It can be told
+// to answer wrongly, so every check the core makes is tested against an attack. Web standards only.
+
+import { type Clock, systemClock } from "../clock.js";
+import { toBase64Url, utf8 } from "../encoding.js";
+
+/** How the fake provider is set up. */
+export interface FakeProviderOptions {
+  /** `https://auth.example.test` by default. */
+  readonly issuer?: string;
+  readonly clientId?: string;
+  readonly clientSecret?: string;
+  /** Whether discovery names a pushed authorization request endpoint (RFC 9126); `true` by default. */
+  readonly par?: boolean;
+  /** Whether the authorization response carries `iss` (RFC 9207), and discovery says so; `true` by default. */
+  readonly issParameter?: boolean;
+  /** Who signs in: `sub` and what userinfo says of them. */
+  readonly person?: Readonly<Record<string, unknown>> & { readonly sub?: string };
+  /** The `sid` of the ID token, or `null` for none; a fixed one by default. */
+  readonly sid?: string | null;
+  /** Seconds an access token lives (`expires_in`); 300 by default. */
+  readonly accessTokenLifetime?: number;
+  /** The time it issues tokens at; the system clock by default. Give the core's clock. */
+  readonly clock?: Clock;
+}
+
+/** One answer to tamper with: the next ID token, as issued. */
+export interface IdTokenTampering {
+  /** Claims replacing or adding to the ones issued (`nonce`, `aud`, `exp`…); `undefined` removes one. */
+  readonly claims?: Readonly<Record<string, unknown>>;
+  /** Header members replacing or adding to the ones issued (`alg`, `kid`…). */
+  readonly header?: Readonly<Record<string, unknown>>;
+  /** Signed by the provider's key (by default), by a key it never published, or not at all (`alg: none`). */
+  readonly signedWith?: "issuer" | "foreign" | "none";
+}
+
+/** A request the fake provider was sent. */
+export interface FakeProviderRequest {
+  readonly method: string;
+  readonly url: URL;
+  readonly headers: Headers;
+  readonly form: URLSearchParams;
+}
+
+/** A fake provider: give its `fetch` to the code under test, and drive the browser's part with `authorize()`. */
+export interface FakeProvider {
+  readonly issuer: string;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  /** Answers discovery, PAR, the token endpoint, userinfo and the JWKS. */
+  readonly fetch: typeof fetch;
+  /** Every request sent to `fetch`, in order. */
+  readonly requests: readonly FakeProviderRequest[];
+  /**
+   * The browser at the authorization endpoint: given where the sign-in sent it, the callback URL the provider
+   * sends it back to, with a code, the `state` and (by default) `iss`. `error` answers with that error instead;
+   * `iss` and `state` replace what is sent back.
+   */
+  authorize(location: string | URL, options?: { error?: string; iss?: string; state?: string }): Promise<URL>;
+  /** One-shot tampering with the next answers; each is cleared once used. */
+  readonly next: {
+    idToken?: IdTokenTampering;
+    /** Members replacing or adding to the next userinfo answer (`sub`…). */
+    userinfo?: Readonly<Record<string, unknown>>;
+    /** Members replacing or adding to the next discovery document (`issuer`, an `http` endpoint…). */
+    discovery?: Readonly<Record<string, unknown>>;
+  };
+}
+
+interface Grant {
+  readonly parameters: URLSearchParams;
+}
+
+/**
+ * A fake OpenID Connect provider for tests: it holds an ES256 key, issues real signed tokens, and checks what a
+ * real one would (client authentication, PKCE S256, the redirect URI, codes used once).
+ *
+ * @example
+ * ```ts
+ * import { fakeProvider } from "@clavia-auth/core/testing";
+ *
+ * const provider = await fakeProvider({ person: { sub: "usr_1", name: "Ada" } });
+ * const clavia = createClavia({ issuer: provider.issuer, clientId: provider.clientId,
+ *   clientSecret: provider.clientSecret, fetch: provider.fetch, … });
+ *
+ * const started = await clavia.handle(new Request("https://app.example.test/auth/sign-in"));
+ * const callback = await provider.authorize(started.headers.get("Location")!);
+ * provider.next.idToken = { claims: { nonce: "another" } }; // the next ID token is refused
+ * ```
+ */
+export async function fakeProvider(options: FakeProviderOptions = {}): Promise<FakeProvider> {
+  const issuer = (options.issuer ?? "https://auth.example.test").replace(/\/+$/, "");
+  const clientId = options.clientId ?? "app";
+  const clientSecret = options.clientSecret ?? "app-secret";
+  const par = options.par ?? true;
+  const issParameter = options.issParameter ?? true;
+  const clock = options.clock ?? systemClock;
+  const person = {
+    sub: "usr_fake",
+    name: "Ada Lovelace",
+    email: "ada@example.test",
+    email_verified: true,
+    ...options.person,
+  };
+  const sid = options.sid === undefined ? "sid_fake" : options.sid;
+  const lifetime = options.accessTokenLifetime ?? 300;
+
+  const signing = await keyPair("fake-key");
+  const foreign = await keyPair("fake-key");
+  const requests: FakeProviderRequest[] = [];
+  const pushed = new Map<string, URLSearchParams>();
+  const codes = new Map<string, Grant>();
+  const accessTokens = new Map<string, string>();
+  const next: FakeProvider["next"] = {};
+
+  const endpoint = (path: string) => `${issuer}${path}`;
+  const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers },
+    });
+  const oauthError = (error: string, status = 400) =>
+    json({ error, error_description: `The fake provider: ${error}.` }, status);
+
+  const authenticated = (request: FakeProviderRequest): boolean => {
+    const basic = request.headers.get("Authorization");
+    if (basic?.startsWith("Basic ") === true) {
+      const decoded = atob(basic.slice(6));
+      const at = decoded.indexOf(":");
+      const [id, secret] = [decoded.slice(0, at), decoded.slice(at + 1)].map((part) =>
+        decodeURIComponent(part.replace(/\+/g, " ")),
+      );
+
+      return id === clientId && secret === clientSecret;
+    }
+
+    return request.form.get("client_id") === clientId && request.form.get("client_secret") === clientSecret;
+  };
+
+  const issueIdToken = async (parameters: URLSearchParams): Promise<string> => {
+    const now = Math.floor(clock.now() / 1000);
+    const tampering = next.idToken ?? {};
+    delete next.idToken;
+    const claims: Record<string, unknown> = {
+      iss: issuer,
+      sub: person.sub,
+      aud: clientId,
+      iat: now,
+      exp: now + 300,
+      auth_time: now,
+      nonce: parameters.get("nonce") ?? undefined,
+      ...(sid === null ? {} : { sid }),
+      ...tampering.claims,
+    };
+    const signedWith = tampering.signedWith ?? "issuer";
+    const header: Record<string, unknown> = {
+      alg: signedWith === "none" ? "none" : "ES256",
+      typ: "JWT",
+      kid: signing.kid,
+      ...tampering.header,
+    };
+
+    return jwt(
+      header,
+      claims,
+      signedWith === "none" ? null : signedWith === "foreign" ? foreign.privateKey : signing.privateKey,
+    );
+  };
+
+  const answer = async (request: FakeProviderRequest): Promise<Response> => {
+    const path = request.url.href.startsWith(issuer) ? request.url.href.slice(issuer.length).split("?")[0] : null;
+    switch (`${request.method} ${path ?? ""}`) {
+      case "GET /.well-known/openid-configuration": {
+        const extra = next.discovery ?? {};
+        delete next.discovery;
+
+        return json(
+          {
+            issuer,
+            authorization_endpoint: endpoint("/authorize"),
+            token_endpoint: endpoint("/oauth2/token"),
+            userinfo_endpoint: endpoint("/userinfo"),
+            jwks_uri: endpoint("/.well-known/jwks.json"),
+            end_session_endpoint: endpoint("/logout"),
+            revocation_endpoint: endpoint("/oauth2/revoke"),
+            ...(par ? { pushed_authorization_request_endpoint: endpoint("/oauth2/par") } : {}),
+            authorization_response_iss_parameter_supported: issParameter,
+            response_types_supported: ["code"],
+            subject_types_supported: ["public"],
+            id_token_signing_alg_values_supported: ["ES256"],
+            code_challenge_methods_supported: ["S256"],
+            token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
+            ...extra,
+          },
+          200,
+          { "Cache-Control": "public, max-age=300" },
+        );
+      }
+      case "GET /.well-known/jwks.json":
+        return json({ keys: [signing.publicJwk] });
+      case "POST /oauth2/par": {
+        if (!par) {
+          return oauthError("invalid_request", 404);
+        }
+        if (!authenticated(request)) {
+          return oauthError("invalid_client", 401);
+        }
+        const requestUri = `urn:ietf:params:oauth:request_uri:${random()}`;
+        const parameters = new URLSearchParams(request.form);
+        parameters.delete("client_secret");
+        pushed.set(requestUri, parameters);
+
+        return json({ request_uri: requestUri, expires_in: 60 }, 201);
+      }
+      case "POST /oauth2/token": {
+        if (!authenticated(request)) {
+          return oauthError("invalid_client", 401);
+        }
+        if (request.form.get("grant_type") !== "authorization_code") {
+          return oauthError("unsupported_grant_type");
+        }
+        const code = request.form.get("code") ?? "";
+        const grant = codes.get(code);
+        codes.delete(code);
+        if (grant === undefined || request.form.get("redirect_uri") !== grant.parameters.get("redirect_uri")) {
+          return oauthError("invalid_grant");
+        }
+        const challenge = await s256(request.form.get("code_verifier") ?? "");
+        if (challenge !== grant.parameters.get("code_challenge")) {
+          return oauthError("invalid_grant");
+        }
+        const accessToken = `at_${random()}`;
+        accessTokens.set(accessToken, person.sub);
+
+        return json({
+          access_token: accessToken,
+          token_type: "Bearer",
+          expires_in: lifetime,
+          refresh_token: `rt_${random()}`,
+          scope: grant.parameters.get("scope") ?? "openid",
+          id_token: await issueIdToken(grant.parameters),
+        });
+      }
+      case "GET /userinfo": {
+        const token = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
+        if (!accessTokens.has(token)) {
+          return json({ error: "invalid_token" }, 401, { "WWW-Authenticate": 'Bearer error="invalid_token"' });
+        }
+        const extra = next.userinfo ?? {};
+        delete next.userinfo;
+
+        return json({ ...person, ...extra });
+      }
+      default:
+        return json({ error: "not_found" }, 404);
+    }
+  };
+
+  return {
+    issuer,
+    clientId,
+    clientSecret,
+    requests,
+    next,
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      const form = request.method === "POST" ? new URLSearchParams(await request.text()) : new URLSearchParams();
+      const seen = { method: request.method, url: new URL(request.url), headers: request.headers, form };
+      requests.push(seen);
+
+      return answer(seen);
+    },
+    authorize(location, authorizeOptions = {}) {
+      return Promise.resolve().then(() => authorizeNow(location, authorizeOptions));
+    },
+  };
+
+  function authorizeNow(
+    location: string | URL,
+    authorizeOptions: { error?: string; iss?: string; state?: string },
+  ): URL {
+    const url = new URL(location);
+    if (`${url.origin}${url.pathname}` !== endpoint("/authorize")) {
+      throw new Error(
+        `The sign-in sent the browser to ${url.origin}${url.pathname}, not to the authorization endpoint.`,
+      );
+    }
+    let parameters = url.searchParams;
+    const requestUri = parameters.get("request_uri");
+    if (requestUri !== null) {
+      const stored = pushed.get(requestUri);
+      pushed.delete(requestUri);
+      if (stored === undefined || parameters.get("client_id") !== clientId) {
+        throw new Error("The authorization request names a request_uri the fake provider did not issue.");
+      }
+      parameters = stored;
+    }
+    if (
+      parameters.get("client_id") !== clientId ||
+      parameters.get("response_type") !== "code" ||
+      parameters.get("code_challenge_method") !== "S256" ||
+      (parameters.get("code_challenge") ?? "") === "" ||
+      !parameters.has("redirect_uri")
+    ) {
+      throw new Error("The fake provider refuses the authorization request.");
+    }
+    const callback = new URL(parameters.get("redirect_uri") ?? "");
+    callback.searchParams.set("state", authorizeOptions.state ?? parameters.get("state") ?? "");
+    if (issParameter || authorizeOptions.iss !== undefined) {
+      callback.searchParams.set("iss", authorizeOptions.iss ?? issuer);
+    }
+    if (authorizeOptions.error !== undefined) {
+      callback.searchParams.set("error", authorizeOptions.error);
+      callback.searchParams.set("error_description", "The fake provider says no.");
+
+      return callback;
+    }
+    const code = `code_${random()}`;
+    codes.set(code, { parameters: new URLSearchParams(parameters) });
+    callback.searchParams.set("code", code);
+
+    return callback;
+  }
+}
+
+async function keyPair(kid: string) {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicJwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid, alg: "ES256", use: "sig" };
+  delete publicJwk.key_ops;
+  delete publicJwk.ext;
+
+  return { kid, privateKey: pair.privateKey, publicJwk };
+}
+
+async function jwt(header: Record<string, unknown>, claims: Record<string, unknown>, key: CryptoKey | null) {
+  const encode = (value: unknown) => toBase64Url(utf8.encode(JSON.stringify(value)));
+  const input = `${encode(header)}.${encode(claims)}`;
+  if (key === null) {
+    return `${input}.`;
+  }
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(input));
+
+  return `${input}.${toBase64Url(new Uint8Array(signature))}`;
+}
+
+async function s256(verifier: string): Promise<string> {
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(verifier))));
+}
+
+function random(): string {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+}
