@@ -1,0 +1,175 @@
+import { type Clock, systemClock } from "../clock.js";
+import { fromBase64Url } from "../encoding.js";
+import type { AttemptStore, SessionStore } from "../session/ports.js";
+import type { JsonValue, Person } from "../session/values.js";
+import { isLoopback, secureUrl } from "../urls.js";
+import type { SignInRefused } from "./refused.js";
+import { isLocalPath } from "./return-to.js";
+
+const MINUTE = 60;
+const DAY = 24 * 60 * MINUTE;
+
+/**
+ * Everything `createClavia` is configured with (clavia's `docs/design/sdks.md` §3). The core reads no
+ * environment: an adapter, or the application, passes each option, with the `CLAVIA_*` defaults of §2 read
+ * there. Every lifetime is in seconds.
+ */
+export interface ClaviaOptions {
+  /** The issuer, the single source of every endpoint: `https://auth.example.com`. */
+  readonly issuer: string | URL;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  /** As the client is registered: `client_secret_basic` (the default) or `client_secret_post`. */
+  readonly clientAuthentication?: "client_secret_basic" | "client_secret_post";
+  /** The application's public origin: `https://reports.example.com`. https, but `http://localhost` in development. */
+  readonly appUrl: string | URL;
+  /**
+   * The keys sessions are sealed with: 32 bytes, base64url. A list rotates them: the first seals, every one
+   * opens.
+   */
+  readonly sessionKey: string | readonly string[];
+  /** What to ask for; `openid profile email` by default, and `openid` always. */
+  readonly scopes?: readonly string[];
+  /** The one API the session's access token is for (its identifier), if any. */
+  readonly audience?: string;
+  readonly session?: {
+    /** How long a session lasts at most: 7 days by default, 5 minutes to 90 days. */
+    readonly absoluteLifetime?: number;
+    /** How long it lasts unused: 1 day by default, 1 minute to `absoluteLifetime`. */
+    readonly idleLifetime?: number;
+  };
+  readonly routes?: {
+    /** Where the routes are served: `/auth` by default (`/auth/sign-in`, `/auth/callback`). A local path. */
+    readonly base?: string;
+  };
+  /** Where sessions are kept (`memorySessionStore` in development, a Redis store in production). */
+  readonly sessions: SessionStore;
+  /** Where sign-in attempts are kept, for ten minutes each. */
+  readonly attempts: AttemptStore;
+  /**
+   * Called once a person has signed in, before the session is made: returns the session's `data`, or `false`
+   * to refuse the sign-in (`access_denied`). Returning nothing keeps `data` at `null`.
+   */
+  readonly onSignedIn?: (
+    person: Person,
+    claims: Readonly<Record<string, unknown>>,
+    // A hook that returns nothing keeps `data` at `null`.
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+  ) => SignInDecision | void | Promise<SignInDecision | void>;
+  /**
+   * The page a refused sign-in answers with. By default, "Sign-in failed." and the refusal's status, nothing
+   * more: the issuer's words never reach a page.
+   */
+  readonly signInFailed?: (error: SignInRefused, request: Request) => Response | Promise<Response>;
+  /** The Fetch API to call the issuer with; the global `fetch` by default. */
+  readonly fetch?: typeof fetch;
+  /** The time; the system clock by default. */
+  readonly clock?: Clock;
+}
+
+/** What `onSignedIn` decides: the session's `data`, nothing (`data` stays `null`), or `false` to refuse. */
+export type SignInDecision = { readonly data: JsonValue } | false | undefined;
+
+/** The options, checked and completed. */
+export interface Settings {
+  readonly issuer: URL;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly clientAuthentication: "client_secret_basic" | "client_secret_post";
+  readonly appUrl: URL;
+  /** Whether the cookies are `Secure` with the `__Host-` prefix: always, but over `http://localhost`. */
+  readonly secureCookies: boolean;
+  readonly sessionKeys: readonly string[];
+  readonly scopes: readonly string[];
+  readonly audience: string | null;
+  readonly absoluteLifetime: number;
+  readonly idleLifetime: number;
+  readonly base: string;
+  readonly redirectUri: string;
+  readonly sessions: SessionStore;
+  readonly attempts: AttemptStore;
+  readonly onSignedIn: ClaviaOptions["onSignedIn"];
+  readonly signInFailed: ClaviaOptions["signInFailed"];
+  readonly fetch: typeof fetch;
+  readonly clock: Clock;
+}
+
+/** Checks every option at start: a mistake is a `TypeError` or a `RangeError` now, not a failed sign-in later. */
+export function settings(options: ClaviaOptions): Settings {
+  const issuer = secureUrl(options.issuer, "issuer");
+  const appUrl = secureUrl(options.appUrl, "appUrl");
+  if (appUrl.pathname !== "/" || appUrl.search !== "") {
+    throw new TypeError(`appUrl is the application's origin, with no path or query: ${appUrl.href} is not.`);
+  }
+  for (const [name, value] of [
+    ["clientId", options.clientId],
+    ["clientSecret", options.clientSecret],
+  ] as const) {
+    if (typeof value !== "string" || value === "") {
+      throw new TypeError(`${name} is required.`);
+    }
+  }
+  if (options.audience !== undefined && (typeof options.audience !== "string" || options.audience === "")) {
+    throw new TypeError("audience, when given, is the API's identifier.");
+  }
+  const sessionKeys = typeof options.sessionKey === "string" ? [options.sessionKey] : [...options.sessionKey];
+  if (sessionKeys.length === 0) {
+    throw new TypeError("sessionKey is required: 32 bytes, base64url.");
+  }
+  sessionKeys.forEach((key, position) => {
+    if (typeof key !== "string" || fromBase64Url(key)?.length !== 32) {
+      throw new TypeError(`sessionKey ${String(position + 1)} is not 32 bytes of base64url.`);
+    }
+  });
+  if (typeof options.sessions !== "object" || typeof options.attempts !== "object") {
+    throw new TypeError("sessions and attempts are required: the stores sessions and sign-in attempts are kept in.");
+  }
+
+  const absoluteLifetime = within(
+    options.session?.absoluteLifetime ?? 7 * DAY,
+    5 * MINUTE,
+    90 * DAY,
+    "session.absoluteLifetime",
+  );
+  const idleLifetime = within(options.session?.idleLifetime ?? DAY, MINUTE, absoluteLifetime, "session.idleLifetime");
+
+  const base = (options.routes?.base ?? "/auth").replace(/\/+$/, "");
+  if (base === "" || !isLocalPath(base) || base.includes("?") || base.includes("#")) {
+    throw new TypeError(`routes.base is a local path, such as /auth: ${options.routes?.base ?? ""} is not.`);
+  }
+
+  const scopes = [...new Set(["openid", ...(options.scopes ?? ["openid", "profile", "email"])])];
+  if (scopes.some((scope) => !/^[\x21\x23-\x5b\x5d-\x7e]+$/.test(scope))) {
+    throw new TypeError("scopes are OAuth 2.0 scope tokens (RFC 6749 §3.3), with no space or quote.");
+  }
+
+  return {
+    issuer,
+    clientId: options.clientId,
+    clientSecret: options.clientSecret,
+    clientAuthentication: options.clientAuthentication ?? "client_secret_basic",
+    appUrl,
+    secureCookies: appUrl.protocol === "https:" || !isLoopback(appUrl),
+    sessionKeys,
+    scopes,
+    audience: options.audience ?? null,
+    absoluteLifetime,
+    idleLifetime,
+    base,
+    redirectUri: new URL(`${base}/callback`, appUrl).href,
+    sessions: options.sessions,
+    attempts: options.attempts,
+    onSignedIn: options.onSignedIn,
+    signInFailed: options.signInFailed,
+    fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
+    clock: options.clock ?? systemClock,
+  };
+}
+
+function within(value: number, least: number, most: number, name: string): number {
+  if (!Number.isInteger(value) || value < least || value > most) {
+    throw new RangeError(`${name} is ${String(value)} seconds; it is from ${String(least)} to ${String(most)}.`);
+  }
+
+  return value;
+}

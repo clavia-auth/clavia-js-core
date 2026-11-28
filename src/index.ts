@@ -1,16 +1,16 @@
 /**
  * `@clavia-auth/core`: the framework-free core of the Clavia SDKs, on the Fetch API, Web Crypto and Promises.
  *
- * The Management API client is `@clavia-auth/core/management`. Here: the errors, the clock, and the ports and
- * values sign-in stands on (where sessions and sign-in attempts are kept), with in-memory stores for tests and
- * development; their contracts are `@clavia-auth/core/testing`. Sign-in itself follows (clavia's
- * `docs/design/sdks.md`).
+ * The Management API client is `@clavia-auth/core/management`. Here: sign-in as a backend for frontend
+ * (`createClavia`), the errors, the clock, and the ports sessions and sign-in attempts are kept through, with
+ * in-memory stores for tests and development; their contracts and a fake provider are
+ * `@clavia-auth/core/testing`. Sessions in use, refresh and sign-out follow (clavia's `docs/design/sdks.md`).
  *
  * @example
  * ```ts
  * import { isClaviaError } from "@clavia-auth/core";
  *
- * if (isClaviaError(error) && error._tag === "ManagementError") {
+ * if (isClaviaError(error) && error._tag === "SignInRefused") {
  *   // …
  * }
  * ```
@@ -31,3 +31,6 @@ export {
   type TokenSet,
 } from "./session/values.js";
 export { memoryAttemptStore, memorySessionStore, type MemoryStoreOptions } from "./session/memory.js";
+export { type Clavia, createClavia, SIGN_IN_ATTEMPT_LIFETIME } from "./sign-in/clavia.js";
+export type { ClaviaOptions, SignInDecision } from "./sign-in/options.js";
+export { isSignInRefused, SignInRefused, type SignInRefusal } from "./sign-in/refused.js";
