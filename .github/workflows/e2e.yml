@@ -1,0 +1,81 @@
+name: End to end
+
+# The Management API client against Clavia as it is deployed: the stack of clavia's test/e2e (Caddy with the
+# production Caddyfile and a test certificate, PHP-FPM, PostgreSQL, Redis, OpenFGA, Mailpit), run from the
+# published image of the Clavia release package.json states (clavia.release) and from `edge`
+# (docs/design/sdks.md §2, *Versions*; clavia's docs/design/end-to-end-scenarios.md).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: The release this package states
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: release
+        run: echo "version=$(jq -r '.clavia.release' package.json)" >> "$GITHUB_OUTPUT"
+
+  stack:
+    name: Against Clavia ${{ matrix.clavia }}
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        clavia: ["${{ needs.release.outputs.version }}", edge]
+    env:
+      CLAVIA_E2E_IMAGE: ghcr.io/clavia-auth/clavia:${{ matrix.clavia }}
+      CLAVIA_E2E_WORK: clavia/test/e2e/.work
+    steps:
+      - uses: actions/checkout@v7
+
+      # Only what the stack needs of clavia, at the release under test (main for edge): its scripts, the
+      # production Caddyfile and scheduler, the image's build files (compose reads them; the image is run as it is).
+      - name: Clavia's end-to-end stack
+        uses: actions/checkout@v7
+        with:
+          repository: clavia-auth/clavia
+          ref: ${{ matrix.clavia == 'edge' && 'main' || format('v{0}', matrix.clavia) }}
+          path: clavia
+          sparse-checkout: |
+            test/e2e
+            deploy
+            docker/php
+
+      # A certificate for *.clavia.test from a CA made on this runner and trusted nowhere else.
+      - name: Install mkcert
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mkcert
+
+      - name: Start the stack
+        run: docker pull -q "${CLAVIA_E2E_IMAGE}" && clavia/test/e2e/up.sh
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: End to end
+        run: npm run e2e
+
+      - name: Server logs
+        if: failure()
+        run: docker compose -f clavia/test/e2e/compose.yaml logs --no-color
+
+      - name: Stop the stack
+        if: always()
+        run: clavia/test/e2e/down.sh

@@ -1,0 +1,4 @@
+dist/
+coverage/
+contract/
+package-lock.json

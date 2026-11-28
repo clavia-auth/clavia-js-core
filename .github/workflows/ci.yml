@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Format, lint, types, tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+
+  # The client is generated from the Management API document of the Clavia release package.json states
+  # (clavia.release): fetched again from that release and generated again, nothing may differ from what is
+  # committed (docs/design/sdks.md §8, *Generated code*).
+  contract:
+    name: The client matches the stated release's document
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run contract -- --fetch
+      - name: Nothing differs
+        run: |
+          git diff --exit-code -- contract src/management/generated \
+            || { echo "::error::The client and the document part: run 'npm run contract -- --fetch' and commit."; exit 1; }

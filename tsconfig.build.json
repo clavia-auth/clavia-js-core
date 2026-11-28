@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": "src",
+    "declaration": true,
+    // The package runs on Web standards only (fetch, Web Crypto): no Node.js types in what it ships.
+    "types": []
+  },
+  "include": ["src"]
+}

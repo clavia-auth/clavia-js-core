@@ -1,10 +1,40 @@
 # Clavia JS core
 
-`@clavia-auth/core` · not published yet
+`@clavia-auth/core` · [npm](https://www.npmjs.com/package/@clavia-auth/core)
 
-**Status: planned.** This repository will hold the framework-free TypeScript core of the Clavia SDKs. Nothing is published yet: the SDKs are being designed in [clavia#224](https://github.com/clavia-auth/clavia/issues/224), and the design will live in clavia's `docs/design/sdks.md`.
+The framework-free TypeScript core of the Clavia SDKs, on the Fetch API, Web Crypto and Promises. The SDKs are designed in clavia's `docs/design/sdks.md` ([clavia#224](https://github.com/clavia-auth/clavia/issues/224)); the first entry point is here, the rest follows.
 
-## What it will do
+## The Management API
+
+`@clavia-auth/core/management` is a typed client for Clavia's Management API, generated from the OpenAPI document of a stated Clavia release (0.6.1 today, `CONTRACT_RELEASE`), with its own access token by the client credentials grant.
+
+```bash
+npm install @clavia-auth/core
+```
+
+```ts
+import { createManagementClient, ManagementError } from "@clavia-auth/core/management";
+
+const clavia = createManagementClient({
+  issuer: "https://auth.example.com",
+  baseUrl: "https://management.example.com/api/v1",
+  audience: "https://management.example.com/api/v1/",
+  clientId: process.env.CLAVIA_MANAGEMENT_CLIENT_ID!,
+  clientSecret: process.env.CLAVIA_MANAGEMENT_CLIENT_SECRET!,
+});
+
+const user = await clavia.users.create({ email: "ada@example.com", name: "Ada" });
+const page = await clavia.users.list({ q: "ada", per_page: 20 });
+await clavia.users.update(user.id, { name: "Ada Lovelace" });
+```
+
+- **Options.** `baseUrl` and `audience` are taken as given, never worked out from the issuer: an operator can rename the audience (`CLAVIA_MANAGEMENT_API_IDENTIFIER`). The client must be granted on the Management API; `scopes` narrows what it asks for, `clientAuthentication` is `client_secret_basic` (the default) or `client_secret_post`, as registered.
+- **Operations.** One method per `operationId`, under its tag, without the tag's noun: `createUser` is `users.create`, `listUserSessions` is `users.listSessions`, `rotateClientSecret` is `clients.rotateSecret`. The arguments are the path parameters in the order of the path, then the body, then the query, then `{ signal }`. A JSON answer resolves as the contract types it, a `204` as `undefined`, bytes (a logo, an export) as a `Blob`. The contract's schemas are `ManagementSchemas["User"]`.
+- **The token** is kept until a minute before it expires and fetched once at a time per client: make one client per process. A `401` takes a new token and sends the call again, once; nothing else is retried, and no redirect is followed.
+- **Errors.** A refusal rejects with a `ManagementError`: the RFC 9457 problem document (`status`, `type`, `title`, `detail`, `errors[]` naming each field or parameter at fault), `retryAfter` (seconds) on a `429`, the `WWW-Authenticate` `challenge` of a refused token, and `_tag: "ManagementError"`. With no answer at all, `status` is `null`.
+- **Server-side only**: the client holds a secret, and refuses to be made in a browser. It runs wherever `fetch` does: Node.js 22.12 and later, Bun, Deno, workers.
+
+## What comes next
 
 - **Discovery**: everything configured from the issuer's metadata (OpenID Connect Discovery, RFC 8414).
 - **Sign-in for a backend**: the authorization code flow with PKCE, pushed authorization requests (RFC 9126), the ID token checked.
