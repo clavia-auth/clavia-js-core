@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-28
+
+The first release: the package, and a client for Clavia's Management API. Generated from the Management API
+of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or later, or any runtime with
+`fetch` (Bun, Deno, workers); server-side only.
+
 ### Added
 
 - `@clavia-auth/core/management`: a typed client for the Management API of Clavia 0.6.1, one method per
@@ -16,3 +22,11 @@ the Clavia release it is generated from and tested against.
   fetched once at a time, and renewed once when the API answers `401`.
 - `ManagementError`, the API's RFC 9457 problem document (`status`, `type`, `title`, `detail`, `errors[]`),
   with `Retry-After` on a `429`; `ClaviaError`, the union of the SDK's errors.
+
+### Security
+
+- A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
+  cannot reach another resource than the one the method names.
+
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/clavia-auth/clavia-js-core/releases/tag/v0.1.0
