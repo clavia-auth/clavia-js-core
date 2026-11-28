@@ -1,6 +1,6 @@
 import * as oauth from "oauth4webapi";
 
-import type { Person, SignInAttempt } from "../session/values.js";
+import type { Person, Session, SignInAttempt } from "../session/values.js";
 import type { Settings } from "./options.js";
 import { SignInRefused } from "./refused.js";
 
@@ -19,6 +19,15 @@ export interface Redeemed {
   readonly scope: string | null;
   readonly claims: Readonly<Record<string, unknown>>;
   readonly person: Person;
+}
+
+/** What a refresh gives: what the issuer did not send again is `null`, and the session keeps what it had. */
+export interface Refreshed {
+  readonly accessToken: string;
+  readonly expiresIn: number | null;
+  readonly refreshToken: string | null;
+  readonly idToken: string | null;
+  readonly scope: string | null;
 }
 
 /**
@@ -194,6 +203,56 @@ export class Provider {
     url.searchParams.set("state", state);
 
     return url;
+  }
+
+  /**
+   * New tokens for `session`, by its refresh token (RFC 6749 §6), or `null` when the issuer refuses it
+   * (`invalid_grant`: spent, revoked, or expired), and the session must end. A new ID token is checked as at
+   * sign-in, and must name the same person (OpenID Connect Core §12.2). Any other failure is a
+   * {@link SignInRefused}, and the refresh token was not spent.
+   */
+  async refresh(session: Session): Promise<Refreshed | null> {
+    const refreshToken = session.tokens.refreshToken;
+    if (refreshToken === null) {
+      return null;
+    }
+    const server = await this.server();
+    const client = this.#client();
+    try {
+      return await this.#call(async () => {
+        const response = await oauth.refreshTokenGrantRequest(
+          server,
+          client,
+          this.#authentication(),
+          refreshToken,
+          this.#http(),
+        );
+        const tokens = await oauth.processRefreshTokenResponse(server, client, response);
+        const claims = oauth.getValidatedIdTokenClaims(tokens);
+        if (tokens.id_token !== undefined) {
+          await oauth.validateApplicationLevelSignature(server, response, {
+            ...this.#http(),
+            [oauth.jwksCache]: this.#jwks,
+          });
+          if (claims?.sub !== session.person.sub) {
+            throw new SignInRefused("provider_error");
+          }
+        }
+
+        return {
+          accessToken: tokens.access_token,
+          expiresIn: typeof tokens.expires_in === "number" ? tokens.expires_in : null,
+          refreshToken: tokens.refresh_token ?? null,
+          idToken: tokens.id_token ?? null,
+          scope: typeof tokens.scope === "string" ? tokens.scope : null,
+        };
+      });
+    } catch (error) {
+      if (error instanceof SignInRefused && error.code === "invalid_grant") {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async #discover(): Promise<oauth.AuthorizationServer> {

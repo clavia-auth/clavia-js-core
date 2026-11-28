@@ -22,6 +22,11 @@ export interface FakeProviderOptions {
   readonly sid?: string | null;
   /** Seconds an access token lives (`expires_in`); 300 by default. */
   readonly accessTokenLifetime?: number;
+  /**
+   * Whether a refresh gives a new refresh token and spends the one used (rotation, as Clavia does); `true` by
+   * default. A spent refresh token presented again is `invalid_grant`.
+   */
+  readonly rotateRefreshTokens?: boolean;
   /** The time it issues tokens at; the system clock by default. Give the core's clock. */
   readonly clock?: Clock;
 }
@@ -55,6 +60,8 @@ export interface FakeProvider {
   readonly requests: readonly FakeProviderRequest[];
   /** The tokens given back at the revocation endpoint (RFC 7009), in order. */
   readonly revoked: readonly string[];
+  /** How many refreshes it granted. */
+  readonly refreshes: number;
   /**
    * The browser at the authorization endpoint: given where the sign-in sent it, the callback URL the provider
    * sends it back to, with a code, the `state` and (by default) `iss`. `error` answers with that error instead;
@@ -70,6 +77,8 @@ export interface FakeProvider {
     discovery?: Readonly<Record<string, unknown>>;
     /** The next revocation answers with this status (a `503`…) and keeps the token. */
     revocation?: { readonly status: number };
+    /** The next token endpoint answer, as an OAuth 2.0 error (`invalid_grant`, `server_error`…), 400 by default. */
+    token?: { readonly error: string; readonly status?: number };
   };
 }
 
@@ -118,6 +127,10 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   const codes = new Map<string, Grant>();
   const accessTokens = new Map<string, string>();
   const revoked: string[] = [];
+  /** Live refresh tokens, with what they were granted for. */
+  const refreshTokens = new Map<string, URLSearchParams>();
+  const rotate = options.rotateRefreshTokens ?? true;
+  let refreshes = 0;
   const next: FakeProvider["next"] = {};
 
   const endpoint = (path: string) => `${issuer}${path}`;
@@ -174,6 +187,27 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
     );
   };
 
+  /**
+   * A token response for what was granted: a new access token and ID token, and a new refresh token unless
+   * `keep` is the one to keep (no rotation: the response then names none).
+   */
+  const tokens = async (granted: URLSearchParams, keep: string | null) => {
+    const accessToken = `at_${random()}`;
+    accessTokens.set(accessToken, person.sub);
+    const refreshToken = keep ?? `rt_${random()}`;
+    // What a refresh is granted for: the scope, never the sign-in's nonce.
+    refreshTokens.set(refreshToken, new URLSearchParams({ scope: granted.get("scope") ?? "openid" }));
+
+    return {
+      access_token: accessToken,
+      token_type: "Bearer",
+      expires_in: lifetime,
+      ...(keep === null ? { refresh_token: refreshToken } : {}),
+      scope: granted.get("scope") ?? "openid",
+      id_token: await issueIdToken(granted),
+    };
+  };
+
   const answer = async (request: FakeProviderRequest): Promise<Response> => {
     const path = request.url.href.startsWith(issuer) ? request.url.href.slice(issuer.length).split("?")[0] : null;
     switch (`${request.method} ${path ?? ""}`) {
@@ -223,7 +257,27 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         if (!authenticated(request)) {
           return oauthError("invalid_client", 401);
         }
-        if (request.form.get("grant_type") !== "authorization_code") {
+        if (next.token !== undefined) {
+          const { error, status } = next.token;
+          delete next.token;
+
+          return oauthError(error, status ?? 400);
+        }
+        const grantType = request.form.get("grant_type");
+        if (grantType === "refresh_token") {
+          const used = request.form.get("refresh_token") ?? "";
+          const granted = refreshTokens.get(used);
+          if (granted === undefined) {
+            return oauthError("invalid_grant");
+          }
+          if (rotate) {
+            refreshTokens.delete(used);
+          }
+          refreshes += 1;
+
+          return json(await tokens(granted, rotate ? null : used));
+        }
+        if (grantType !== "authorization_code") {
           return oauthError("unsupported_grant_type");
         }
         const code = request.form.get("code") ?? "";
@@ -236,17 +290,8 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         if (challenge !== grant.parameters.get("code_challenge")) {
           return oauthError("invalid_grant");
         }
-        const accessToken = `at_${random()}`;
-        accessTokens.set(accessToken, person.sub);
 
-        return json({
-          access_token: accessToken,
-          token_type: "Bearer",
-          expires_in: lifetime,
-          refresh_token: `rt_${random()}`,
-          scope: grant.parameters.get("scope") ?? "openid",
-          id_token: await issueIdToken(grant.parameters),
-        });
+        return json(await tokens(grant.parameters, null));
       }
       case "POST /oauth2/revoke": {
         if (!authenticated(request)) {
@@ -259,6 +304,8 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         }
         // RFC 7009 §2.2: an unknown token is answered 200 as well.
         revoked.push(request.form.get("token") ?? "");
+        // A revoked refresh token refreshes nothing more.
+        refreshTokens.delete(request.form.get("token") ?? "");
 
         return new Response(null, { status: 200 });
       }
@@ -283,6 +330,9 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
     clientSecret,
     requests,
     revoked,
+    get refreshes() {
+      return refreshes;
+    },
     next,
     fetch: async (input, init) => {
       const request = new Request(input, init);
