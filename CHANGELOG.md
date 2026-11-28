@@ -34,6 +34,12 @@ the Clavia release it is generated from and tested against.
   sent to the issuer to end its session there too (RP-Initiated Logout), then to `signedOutPath` (a new option,
   `/` by default, to register as a post-logout redirect URI). A request whose `Origin` is not the application's
   is refused and changes nothing; there is no `GET` sign-out. The fake provider serves revocation.
+- `clavia.session(request)`: the person signed in, their scopes and the application's data, never a token. A
+  session ends past its absolute lifetime or after its idle lifetime unused.
+- `clavia.accessToken(request)`: the session's access token, refreshed first within a minute of its expiry.
+  Refreshes are serialised under the session's lock and read the session again, so requests in parallel make
+  one refresh and none presents a spent refresh token. A refused refresh token ends the session (`null`); any
+  other failure throws and keeps it. `fakeProvider` grants refreshes, rotating refresh tokens, and counts them.
 
 ## [0.1.0] - 2026-11-28
 

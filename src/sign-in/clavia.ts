@@ -9,6 +9,7 @@ import { type ClaviaOptions, settings } from "./options.js";
 import { Provider } from "./provider.js";
 import { SignInRefused } from "./refused.js";
 import { isLocalPath } from "./return-to.js";
+import { type CurrentSession, Sessions } from "./session.js";
 import { signOut } from "./sign-out.js";
 
 /** How long a sign-in may take between the redirect and the callback, in seconds. */
@@ -39,6 +40,42 @@ export interface Clavia {
    * `handle` on `{base}/*` alone and leave everything else to its own routes.
    */
   handle(request: Request): Promise<Response>;
+
+  /**
+   * The person signed in on `request`, from its session cookie, or `null`: no cookie, a session ended, past its
+   * absolute lifetime, or unused for longer than its idle lifetime. Never a token.
+   *
+   * @example
+   * ```ts
+   * const session = await clavia.session(request);
+   * if (session === null) {
+   *   return Response.redirect(new URL("/auth/sign-in?return_to=/reports", request.url), 303);
+   * }
+   * return new Response(`Hello, ${session.person.name ?? session.person.sub}`);
+   * ```
+   */
+  session(request: Request): Promise<CurrentSession | null>;
+
+  /**
+   * The session's access token, to call the API it is for, refreshed first when it expires within a minute.
+   * Server-side only: never send it to the browser.
+   *
+   * A refresh happens under the session's lock, across processes, after reading the session again, so
+   * requests in parallel make one refresh and take its tokens: Clavia spends a refresh token on every use.
+   * `null` when there is no session, or when the issuer refuses the refresh token (the session then ends, and
+   * the person signs in again). Throws a `SignInRefused` (`provider_error`, `unreachable`) when the refresh
+   * fails otherwise; the session is kept, since its refresh token was not spent.
+   *
+   * @example
+   * ```ts
+   * const token = await clavia.accessToken(request);
+   * if (token === null) {
+   *   return Response.redirect(new URL("/auth/sign-in", request.url), 303);
+   * }
+   * const reports = await fetch("https://reports.example.com/api", { headers: { Authorization: `Bearer ${token}` } });
+   * ```
+   */
+  accessToken(request: Request): Promise<string | null>;
 }
 
 /**
@@ -76,6 +113,7 @@ export function createClavia(options: ClaviaOptions): Clavia {
   const cookies = cookieNames(config.secureCookies);
   let keys: Promise<SessionKeys> | null = null;
   const sessionKeys = () => (keys ??= SessionKeys.from(config.sessionKeys));
+  const sessions = new Sessions(config, provider, sessionKeys, cookies.session);
 
   const failed = async (error: SignInRefused, request: Request, headers: Headers): Promise<Response> => {
     const page =
@@ -212,6 +250,8 @@ export function createClavia(options: ClaviaOptions): Clavia {
 
       return route === "sign-in" ? signIn(request, url) : callback(request, url);
     },
+    session: (request) => sessions.session(request),
+    accessToken: (request) => sessions.accessToken(request),
   };
 }
 
