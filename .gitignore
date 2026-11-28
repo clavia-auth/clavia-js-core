@@ -1,0 +1,11 @@
+/node_modules
+/dist
+/coverage
+*.tsbuildinfo
+.DS_Store
+.env*
+!.env.example
+/.idea/
+
+# Claude Code: personal settings, never shared.
+.claude/settings.local.json
