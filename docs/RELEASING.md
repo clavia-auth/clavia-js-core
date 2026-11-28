@@ -6,13 +6,19 @@
 ## Once, before the first release
 
 - The npm organisation `clavia-auth` exists, and the maintainer is an owner.
-- An npm **automation token** that can publish to `@clavia-auth`, as the `NPM_TOKEN` secret of the `npm`
-  environment of this repository (Settings → Environments). The environment can require a reviewer, so
-  nothing is published without a second click.
-- After the first release, make this workflow the package's **trusted publisher** on npmjs.com (package
-  → Settings → Trusted publishing: GitHub Actions, `clavia-auth/clavia-js-core`, `release.yml`,
-  environment `npm`), then delete the token: npm then takes the workflow's OpenID Connect identity
-  instead of a secret.
+- An npm **granular access token** (npmjs.com → Access Tokens → Generate New Token → Granular Access
+  Token): **Read and write** on the scope `@clavia-auth`, **Bypass two-factor authentication** ticked (CI
+  cannot answer a one-time password), the shortest expiry that covers the first release. It is the
+  `NPM_TOKEN` secret of the `npm` environment of this repository (Settings → Environments). The environment
+  can require a reviewer, so nothing is published without a second click, and can be limited to `v*` tags.
+
+## Once, after the first release
+
+- Make this workflow the package's **trusted publisher** on npmjs.com (`@clavia-auth/core` → Settings →
+  Trusted publishing → GitHub Actions: organisation `clavia-auth`, repository `clavia-js-core`, workflow
+  `release.yml`, environment `npm`). On the same page, publishing access can then disallow tokens.
+- Delete the `NPM_TOKEN` secret, and revoke the token on npmjs.com. With no secret, the workflow sets no
+  token and npm takes the workflow's OpenID Connect identity instead; provenance is unchanged.
 
 ## A release
 
