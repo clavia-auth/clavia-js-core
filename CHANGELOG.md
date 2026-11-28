@@ -30,6 +30,10 @@ the Clavia release it is generated from and tested against.
   union. The issuer's error description never reaches a page; `signInFailed` replaces the default page.
 - `fakeProvider` in `@clavia-auth/core/testing`: an OpenID Connect provider for tests. It issues real signed
   tokens, and can be told to answer wrongly.
+- `POST /auth/sign-out`: the session ended, its refresh token given back (RFC 7009, best effort), and the browser
+  sent to the issuer to end its session there too (RP-Initiated Logout), then to `signedOutPath` (a new option,
+  `/` by default, to register as a post-logout redirect URI). A request whose `Origin` is not the application's
+  is refused and changes nothing; there is no `GET` sign-out. The fake provider serves revocation.
 
 ## [0.1.0] - 2026-11-28
 

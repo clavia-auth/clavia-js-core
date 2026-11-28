@@ -1,6 +1,6 @@
 // A fake OpenID Connect provider, answering through the `fetch` port, for the tests of the core and of its
 // adapters: discovery, pushed authorization requests, the authorization endpoint (as a browser would reach it,
-// through `authorize()`), the token endpoint, userinfo and the JWKS, with an ES256 key it holds. It can be told
+// through `authorize()`), the token endpoint, userinfo, revocation and the JWKS, with an ES256 key it holds. It can be told
 // to answer wrongly, so every check the core makes is tested against an attack. Web standards only.
 
 import { type Clock, systemClock } from "../clock.js";
@@ -53,6 +53,8 @@ export interface FakeProvider {
   readonly fetch: typeof fetch;
   /** Every request sent to `fetch`, in order. */
   readonly requests: readonly FakeProviderRequest[];
+  /** The tokens given back at the revocation endpoint (RFC 7009), in order. */
+  readonly revoked: readonly string[];
   /**
    * The browser at the authorization endpoint: given where the sign-in sent it, the callback URL the provider
    * sends it back to, with a code, the `state` and (by default) `iss`. `error` answers with that error instead;
@@ -66,6 +68,8 @@ export interface FakeProvider {
     userinfo?: Readonly<Record<string, unknown>>;
     /** Members replacing or adding to the next discovery document (`issuer`, an `http` endpoint…). */
     discovery?: Readonly<Record<string, unknown>>;
+    /** The next revocation answers with this status (a `503`…) and keeps the token. */
+    revocation?: { readonly status: number };
   };
 }
 
@@ -113,6 +117,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   const pushed = new Map<string, URLSearchParams>();
   const codes = new Map<string, Grant>();
   const accessTokens = new Map<string, string>();
+  const revoked: string[] = [];
   const next: FakeProvider["next"] = {};
 
   const endpoint = (path: string) => `${issuer}${path}`;
@@ -243,6 +248,20 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
           id_token: await issueIdToken(grant.parameters),
         });
       }
+      case "POST /oauth2/revoke": {
+        if (!authenticated(request)) {
+          return oauthError("invalid_client", 401);
+        }
+        const failure = next.revocation;
+        delete next.revocation;
+        if (failure !== undefined) {
+          return oauthError("temporarily_unavailable", failure.status);
+        }
+        // RFC 7009 §2.2: an unknown token is answered 200 as well.
+        revoked.push(request.form.get("token") ?? "");
+
+        return new Response(null, { status: 200 });
+      }
       case "GET /userinfo": {
         const token = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
         if (!accessTokens.has(token)) {
@@ -263,6 +282,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
     clientId,
     clientSecret,
     requests,
+    revoked,
     next,
     fetch: async (input, init) => {
       const request = new Request(input, init);

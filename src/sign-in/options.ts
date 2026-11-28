@@ -39,9 +39,17 @@ export interface ClaviaOptions {
     readonly idleLifetime?: number;
   };
   readonly routes?: {
-    /** Where the routes are served: `/auth` by default (`/auth/sign-in`, `/auth/callback`). A local path. */
+    /**
+     * Where the routes are served: `/auth` by default (`/auth/sign-in`, `/auth/callback`, `/auth/sign-out`).
+     * A local path.
+     */
     readonly base?: string;
   };
+  /**
+   * Where the browser lands once signed out: `/` by default, a local path. The issuer sends it back to
+   * `appUrl` + this path, which must be registered as one of the client's post-logout redirect URIs.
+   */
+  readonly signedOutPath?: string;
   /** Where sessions are kept (`memorySessionStore` in development, a Redis store in production). */
   readonly sessions: SessionStore;
   /** Where sign-in attempts are kept, for ten minutes each. */
@@ -86,6 +94,8 @@ export interface Settings {
   readonly idleLifetime: number;
   readonly base: string;
   readonly redirectUri: string;
+  /** Where the browser lands once signed out, absolute: `appUrl` + `signedOutPath`. */
+  readonly signedOutUrl: URL;
   readonly sessions: SessionStore;
   readonly attempts: AttemptStore;
   readonly onSignedIn: ClaviaOptions["onSignedIn"];
@@ -138,6 +148,11 @@ export function settings(options: ClaviaOptions): Settings {
     throw new TypeError(`routes.base is a local path, such as /auth: ${options.routes?.base ?? ""} is not.`);
   }
 
+  const signedOutPath = options.signedOutPath ?? "/";
+  if (typeof signedOutPath !== "string" || !isLocalPath(signedOutPath)) {
+    throw new TypeError(`signedOutPath is a local path, such as /: ${String(options.signedOutPath)} is not.`);
+  }
+
   const scopes = [...new Set(["openid", ...(options.scopes ?? ["openid", "profile", "email"])])];
   if (scopes.some((scope) => !/^[\x21\x23-\x5b\x5d-\x7e]+$/.test(scope))) {
     throw new TypeError("scopes are OAuth 2.0 scope tokens (RFC 6749 §3.3), with no space or quote.");
@@ -157,6 +172,7 @@ export function settings(options: ClaviaOptions): Settings {
     idleLifetime,
     base,
     redirectUri: new URL(`${base}/callback`, appUrl).href,
+    signedOutUrl: new URL(signedOutPath, appUrl),
     sessions: options.sessions,
     attempts: options.attempts,
     onSignedIn: options.onSignedIn,
