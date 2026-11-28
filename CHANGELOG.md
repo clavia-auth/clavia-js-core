@@ -16,6 +16,9 @@ the Clavia release it is generated from and tested against.
   production.
 - `@clavia-auth/core/testing`: `SessionStoreContract` and `AttemptStoreContract`, the cases an application's own
   store must pass, for any test runner.
+- `@clavia-auth/core/redis`: `redisSessionStore` and `redisAttemptStore`, the stores to run in production, shared
+  by every process: the lock serialising refreshes across them, and the `sid` and `sub` indexes. On `ioredis` (an
+  optional peer dependency); a standalone Redis or Sentinel 7.0 or later.
 
 ## [0.1.0] - 2026-11-28
 
