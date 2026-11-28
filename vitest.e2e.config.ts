@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["test/e2e/**/*.test.ts"],
-    testTimeout: 30_000,
+    // A browser signing in through Clavia's pages takes longer than a unit test.
+    testTimeout: 60_000,
   },
 });
