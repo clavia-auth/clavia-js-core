@@ -7,6 +7,16 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- The ports sign-in stands on: `SessionStore` (with `exclusively()`, the lock that serialises refreshes) and
+  `AttemptStore`, and the values they keep (`Session`, `TokenSet`, `Person`, `SignInAttempt`). A store sees
+  sealed records and handle digests only.
+- `memorySessionStore` and `memoryAttemptStore`, for tests and a single development process; refused in
+  production.
+- `@clavia-auth/core/testing`: `SessionStoreContract` and `AttemptStoreContract`, the cases an application's own
+  store must pass, for any test runner.
+
 ## [0.1.0] - 2026-11-28
 
 The first release: the package, and a client for Clavia's Management API. Generated from the Management API
