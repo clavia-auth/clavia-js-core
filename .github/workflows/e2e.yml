@@ -1,6 +1,7 @@
 name: End to end
 
-# The Management API client against Clavia as it is deployed: the stack of clavia's test/e2e (Caddy with the
+# The Management API client, and sign-in on the core through the example application (examples/core) driven by
+# Chromium, against Clavia as it is deployed: the stack of clavia's test/e2e (Caddy with the
 # production Caddyfile and a test certificate, PHP-FPM, PostgreSQL, Redis, OpenFGA, Mailpit), run from the
 # published image of the Clavia release package.json states (clavia.release) and from `edge`
 # (docs/design/sdks.md §2, *Versions*; clavia's docs/design/end-to-end-scenarios.md).
@@ -36,9 +37,21 @@ jobs:
       fail-fast: false
       matrix:
         clavia: ["${{ needs.release.outputs.version }}", edge]
+    # The Redis the example application keeps its sessions in, on this runner (the stack's own is not published).
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       CLAVIA_E2E_IMAGE: ghcr.io/clavia-auth/clavia:${{ matrix.clavia }}
       CLAVIA_E2E_WORK: clavia/test/e2e/.work
+      CLAVIA_E2E_REDIS_URL: redis://localhost:6379/15
     steps:
       - uses: actions/checkout@v7
 
@@ -68,6 +81,12 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      # The example application imports the package as built, as an application would.
+      - run: npm run build
+
+      - name: Playwright's Chromium
+        run: npx playwright install --with-deps chromium
 
       - name: End to end
         run: npm run e2e
