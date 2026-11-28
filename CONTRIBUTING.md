@@ -13,8 +13,10 @@ shared by every Clavia repository: the server ([clavia](https://github.com/clavi
 
 - **Issues** describe one need each. The issue type says what kind (Feature, Bug, Task,
   Security), `area: …` labels say where, and the board adds priority (P0–P3) and size (XS–XL).
-- **Milestones** are versions (`0.1 First release`, `0.2 Passkeys`, …), with the same names in
-  every repository, so a release can span them.
+- **Milestones** are Clavia's versions (`0.1 First release`, `0.2 Passkeys`, …), with the same
+  names in every repository, so a release can span them. The SDK packages have version numbers of
+  their own (semantic versions, stated against the Clavia releases they are tested with): a
+  milestone groups the SDK work that ships with that Clavia release.
 - **Large features** get a design first, in `docs/design/` of the clavia repository, and an
   issue labelled `needs-design`. Once the design is agreed, it is cut into issues small enough
   for one pull request each.
