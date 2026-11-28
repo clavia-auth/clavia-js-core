@@ -63,6 +63,10 @@ and DPoP follow in their own slices.
   breaking).
 - `test/` holds the unit tests (Vitest, against `test/support/fake-clavia.ts`); `test/e2e/` the end-to-end tests
   against clavia's stack (`test/e2e/README.md`), run by `npm run e2e`, not by `npm run check`.
+- `examples/core/` is an application on the core alone (Node.js's HTTP server, Redis), run with
+  `node examples/core/server.ts` after `npm run build`. It imports the package by its name: `tsconfig.json`'s
+  `paths` checks it against `src`, Node.js runs it against `dist`. It is not published; the sign-in e2e test drives
+  it.
 - Releasing is `docs/RELEASING.md`: a tag publishes on npm with provenance.
 
 ## Rules
