@@ -41,8 +41,16 @@ and DPoP follow in their own slices.
   store ports (`ports.ts`: a store sees sealed records and handle digests only, and its `exclusively()` is the lock
   serialising refreshes), handles (`handle.ts`), sealing (`sealing.ts`, AES-256-GCM on Web Crypto, internal) and
   the in-memory stores (`memory.ts`, refused in production).
+- `src/sign-in/` is sign-in as a backend for frontend: `createClavia` and `handle()` (`clavia.ts`), the options
+  checked at start (`options.ts`; the core reads no environment, the adapters pass every option), the issuer on
+  `oauth4webapi` (`provider.ts`: discovery cached, PAR, the code redeemed, the ID token's signature checked by
+  its JWKS, userinfo), cookies, return paths, and `SignInRefused`. Every failure of a sign-in is a
+  `SignInRefused`, and the issuer's `error_description` is never kept.
+- `src/urls.ts` holds what every entry point checks: https URLs (http to loopback only) and no browser.
 - `src/testing/` is `@clavia-auth/core/testing`: the store contracts (`SessionStoreContract`,
-  `AttemptStoreContract`), as cases any test runner runs. Every store, the SDK's and an application's, passes them.
+  `AttemptStoreContract`), as cases any test runner runs, and `fakeProvider`, an OpenID Connect provider issuing
+  real signed tokens and able to answer wrongly. Every store, the SDK's and an application's, passes the
+  contracts. Every check of a sign-in is tested against the fake provider, its attack included.
 - `src/redis/` is `@clavia-auth/core/redis`: the Redis stores. The client is typed structurally (`RedisClient`,
   `ioredis`'s `call()`) so no Node.js types reach the build; every multi-key write is a Lua script. Its tests
   (`test/redis`) need `CLAVIA_TEST_REDIS_URL` (a Redis of their own, never a development one) and are skipped without

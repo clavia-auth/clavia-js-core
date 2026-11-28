@@ -1,0 +1,210 @@
+import * as oauth from "oauth4webapi";
+
+import { handleDigest, newHandle } from "../session/handle.js";
+import { openAttempt, sealAttempt, sealSession, SessionKeys } from "../session/sealing.js";
+import type { JsonValue, Session, SignInAttempt } from "../session/values.js";
+import { refuseInBrowser } from "../urls.js";
+import { cookieNames, equalInConstantTime, readCookie, setCookie } from "./cookies.js";
+import { type ClaviaOptions, settings } from "./options.js";
+import { Provider } from "./provider.js";
+import { SignInRefused } from "./refused.js";
+import { isLocalPath } from "./return-to.js";
+
+/** How long a sign-in may take between the redirect and the callback, in seconds. */
+export const SIGN_IN_ATTEMPT_LIFETIME = 600;
+
+/** Clavia for an application signing people in, as a backend for frontend. */
+export interface Clavia {
+  /**
+   * Serves the routes under `routes.base` (`/auth` by default), Fetch API `Request` to `Response`:
+   *
+   * - `GET {base}/sign-in?return_to=/path` sends the browser to the issuer. A `return_to` that is not a local
+   *   path is refused (`400`); without one, the person lands on `/`.
+   * - `GET {base}/callback` completes the sign-in and sends the browser to its `return_to`, or answers the
+   *   `signInFailed` page.
+   *
+   * Any other request answers `404` (`405` for another method on a route), so an application can mount
+   * `handle` on `{base}/*` alone and leave everything else to its own routes.
+   */
+  handle(request: Request): Promise<Response>;
+}
+
+/**
+ * Clavia for an application that signs people in with an OpenID Connect issuer, as a backend for frontend
+ * (clavia's `docs/design/sdks.md` §5.1): the code flow with PKCE, pushed authorization requests whenever the
+ * issuer offers them, the ID token checked, the person read from userinfo, and a session kept on the server
+ * behind a 256-bit handle in one cookie. The tokens never reach the browser.
+ *
+ * Every option is checked here: a mistake throws now, not at the first sign-in. Server-side only: it refuses to
+ * be made in a browser.
+ *
+ * @example
+ * ```ts
+ * import { createClavia, memoryAttemptStore, memorySessionStore } from "@clavia-auth/core";
+ *
+ * const production = process.env.NODE_ENV === "production";
+ * const clavia = createClavia({
+ *   issuer: "https://auth.example.com",
+ *   clientId: process.env.CLAVIA_CLIENT_ID!,
+ *   clientSecret: process.env.CLAVIA_CLIENT_SECRET!,
+ *   appUrl: "https://reports.example.com",
+ *   sessionKey: process.env.CLAVIA_SESSION_KEY!,
+ *   sessions: memorySessionStore({ production }),
+ *   attempts: memoryAttemptStore({ production }),
+ * });
+ *
+ * // any server speaking the Fetch API: Bun, Deno, Hono, a Next.js route handler
+ * export default { fetch: (request: Request) => clavia.handle(request) };
+ * ```
+ */
+export function createClavia(options: ClaviaOptions): Clavia {
+  refuseInBrowser("createClavia");
+  const config = settings(options);
+  const provider = new Provider(config);
+  const cookies = cookieNames(config.secureCookies);
+  let keys: Promise<SessionKeys> | null = null;
+  const sessionKeys = () => (keys ??= SessionKeys.from(config.sessionKeys));
+
+  const failed = async (error: SignInRefused, request: Request, headers: Headers): Promise<Response> => {
+    const page =
+      (await config.signInFailed?.(error, request)) ??
+      new Response("Sign-in failed.", {
+        status: error.status,
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
+    const response = new Response(page.body, page);
+    for (const [name, value] of headers) {
+      response.headers.append(name, value);
+    }
+    response.headers.set("Cache-Control", "no-store");
+
+    return response;
+  };
+
+  const signIn = async (request: Request, url: URL): Promise<Response> => {
+    const returnTo = url.searchParams.get("return_to") ?? "/";
+    if (!isLocalPath(returnTo)) {
+      return new Response("return_to is not a local path.", {
+        status: 400,
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+      });
+    }
+    const attempt: SignInAttempt = {
+      state: oauth.generateRandomState(),
+      nonce: oauth.generateRandomNonce(),
+      codeVerifier: oauth.generateRandomCodeVerifier(),
+      returnTo,
+      acrValues: null,
+      dpopKey: null,
+    };
+    let location: URL;
+    try {
+      location = await provider.authorizationUrl(attempt);
+      await config.attempts.put(
+        await sealAttempt(await sessionKeys(), attempt),
+        attempt.state,
+        SIGN_IN_ATTEMPT_LIFETIME,
+      );
+    } catch (error) {
+      if (error instanceof SignInRefused) {
+        return failed(error, request, new Headers());
+      }
+      throw error;
+    }
+
+    return redirect(location, [
+      setCookie(cookies.attempt, attempt.state, SIGN_IN_ATTEMPT_LIFETIME, config.secureCookies),
+    ]);
+  };
+
+  const callback = async (request: Request, url: URL): Promise<Response> => {
+    // The attempt cookie goes, whatever happens.
+    const clear = new Headers({ "Set-Cookie": setCookie(cookies.attempt, "", 0, config.secureCookies) });
+    try {
+      const attempt = await claim(request, url);
+      const redeemed = await provider.redeem(url, attempt);
+      const decision = await config.onSignedIn?.(redeemed.person, redeemed.claims);
+      if (decision === false) {
+        throw new SignInRefused("access_denied");
+      }
+      const data: JsonValue = decision === undefined ? null : decision.data;
+
+      const now = config.clock.now();
+      const session: Session = {
+        person: redeemed.person,
+        sid: typeof redeemed.claims.sid === "string" ? redeemed.claims.sid : null,
+        tokens: {
+          accessToken: redeemed.accessToken,
+          accessTokenExpiresAt: now + (redeemed.expiresIn ?? 0) * 1000,
+          refreshToken: redeemed.refreshToken,
+          idToken: redeemed.idToken,
+          scopes: (redeemed.scope ?? config.scopes.join(" ")).split(" ").filter((scope) => scope !== ""),
+          dpopKey: null,
+        },
+        createdAt: now,
+        expiresAt: now + config.absoluteLifetime * 1000,
+        lastSeenAt: now,
+        data,
+      };
+      // A new handle at every sign-in, never one the browser brought (§7, *A session is fixed by nobody*).
+      const handle = newHandle();
+      const key = await handleDigest(handle);
+      await config.sessions.create(key, await sealSession(await sessionKeys(), key, session), config.idleLifetime, {
+        sid: session.sid,
+        sub: session.person.sub,
+      });
+
+      return redirect(new URL(attempt.returnTo, config.appUrl), [
+        clear.get("Set-Cookie") ?? "",
+        setCookie(cookies.session, handle, config.absoluteLifetime, config.secureCookies),
+      ]);
+    } catch (error) {
+      if (error instanceof SignInRefused) {
+        return failed(error, request, clear);
+      }
+      throw error;
+    }
+  };
+
+  /** The attempt this callback belongs to, taken once: the state must be the browser's own (RFC 9700 §4.7). */
+  const claim = async (request: Request, url: URL): Promise<SignInAttempt> => {
+    const state = url.searchParams.get("state");
+    const expected = readCookie(request, cookies.attempt);
+    if (state === null || expected === null || state === "" || !equalInConstantTime(state, expected)) {
+      throw new SignInRefused("unknown_attempt");
+    }
+    const sealed = await config.attempts.take(state);
+    const attempt = sealed === null ? null : await openAttempt(await sessionKeys(), state, sealed);
+    if (attempt === null) {
+      throw new SignInRefused("unknown_attempt");
+    }
+
+    return attempt;
+  };
+
+  return {
+    async handle(request) {
+      const url = new URL(request.url);
+      const route = url.pathname.startsWith(`${config.base}/`) ? url.pathname.slice(config.base.length + 1) : null;
+      if (route !== "sign-in" && route !== "callback") {
+        return new Response("Not found.", { status: 404 });
+      }
+      if (request.method !== "GET") {
+        return new Response("Method not allowed.", { status: 405, headers: { Allow: "GET" } });
+      }
+
+      return route === "sign-in" ? signIn(request, url) : callback(request, url);
+    },
+  };
+}
+
+function redirect(location: URL, cookies: readonly string[]): Response {
+  const headers = new Headers({ Location: location.href, "Cache-Control": "no-store" });
+  for (const cookie of cookies) {
+    if (cookie !== "") {
+      headers.append("Set-Cookie", cookie);
+    }
+  }
+
+  return new Response(null, { status: 303, headers });
+}

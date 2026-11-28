@@ -1,0 +1,247 @@
+import * as oauth from "oauth4webapi";
+
+import type { Person, SignInAttempt } from "../session/values.js";
+import type { Settings } from "./options.js";
+import { SignInRefused } from "./refused.js";
+
+/** Discovery is kept for its `max-age`, at most a day; an hour when the issuer gives none. */
+const MOST_DISCOVERY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_DISCOVERY_MS = 60 * 60 * 1000;
+
+/** What a redeemed code gives. */
+export interface Redeemed {
+  readonly accessToken: string;
+  readonly expiresIn: number | null;
+  readonly refreshToken: string | null;
+  readonly idToken: string;
+  readonly scope: string | null;
+  readonly claims: Readonly<Record<string, unknown>>;
+  readonly person: Person;
+}
+
+/**
+ * The issuer, as an OpenID Connect provider for a confidential client, on `oauth4webapi`: discovery, the
+ * authorization request (pushed when the issuer offers it), the code redeemed and the ID token checked, userinfo.
+ * Every failure is a {@link SignInRefused}.
+ */
+export class Provider {
+  readonly #settings: Settings;
+  #server: { readonly metadata: oauth.AuthorizationServer; readonly until: number } | null = null;
+  #pending: Promise<oauth.AuthorizationServer> | null = null;
+  /** The issuer's keys: fetched again on an unknown `kid` at most once a minute, and every five minutes. */
+  readonly #jwks: oauth.JWKSCacheInput = {};
+
+  constructor(settings: Settings) {
+    this.#settings = settings;
+  }
+
+  /** The discovery document, cached (OpenID Connect Discovery §4). */
+  server(): Promise<oauth.AuthorizationServer> {
+    const now = this.#settings.clock.now();
+    if (this.#server !== null && now < this.#server.until) {
+      return Promise.resolve(this.#server.metadata);
+    }
+    this.#pending ??= this.#discover().finally(() => {
+      this.#pending = null;
+    });
+
+    return this.#pending;
+  }
+
+  /** Where to send the browser for `attempt`: the authorization endpoint, with a pushed request when offered. */
+  async authorizationUrl(attempt: SignInAttempt): Promise<URL> {
+    const server = await this.server();
+    const authorizationEndpoint = server.authorization_endpoint;
+    if (authorizationEndpoint === undefined) {
+      throw new SignInRefused("provider_error");
+    }
+    const parameters = new URLSearchParams({
+      client_id: this.#settings.clientId,
+      response_type: "code",
+      redirect_uri: this.#settings.redirectUri,
+      scope: this.#settings.scopes.join(" "),
+      state: attempt.state,
+      nonce: attempt.nonce,
+      code_challenge: await oauth.calculatePKCECodeChallenge(attempt.codeVerifier),
+      code_challenge_method: "S256",
+    });
+    if (this.#settings.audience !== null) {
+      parameters.set("audience", this.#settings.audience);
+    }
+    const url = new URL(authorizationEndpoint);
+    if (server.pushed_authorization_request_endpoint !== undefined) {
+      // RFC 9126: the parameters never reach the address bar.
+      const pushed = await this.#call(async () => {
+        const response = await oauth.pushedAuthorizationRequest(
+          server,
+          this.#client(),
+          this.#authentication(),
+          parameters,
+          this.#http(),
+        );
+
+        return oauth.processPushedAuthorizationResponse(server, this.#client(), response);
+      });
+      url.searchParams.set("client_id", this.#settings.clientId);
+      url.searchParams.set("request_uri", pushed.request_uri);
+    } else {
+      for (const [name, value] of parameters) {
+        url.searchParams.set(name, value);
+      }
+    }
+
+    return url;
+  }
+
+  /**
+   * The callback checked against `attempt` and its code redeemed: `state`, RFC 9207's `iss` when the issuer
+   * advertises it, the ID token (OpenID Connect Core §3.1.3.7: its signature by the issuer's keys, `iss`, `aud`,
+   * `azp`, `exp`, `iat`, `nonce`), then userinfo, whose `sub` must be the ID token's (§5.3.2).
+   */
+  async redeem(callback: URL, attempt: SignInAttempt): Promise<Redeemed> {
+    const server = await this.server();
+    const client = this.#client();
+    const parameters = this.#check(() => oauth.validateAuthResponse(server, client, callback, attempt.state));
+
+    return this.#call(async () => {
+      const response = await oauth.authorizationCodeGrantRequest(
+        server,
+        client,
+        this.#authentication(),
+        parameters,
+        this.#settings.redirectUri,
+        attempt.codeVerifier,
+        this.#http(),
+      );
+      const tokens = await oauth.processAuthorizationCodeResponse(server, client, response, {
+        expectedNonce: attempt.nonce,
+        requireIdToken: true,
+      });
+      await oauth.validateApplicationLevelSignature(server, response, {
+        ...this.#http(),
+        [oauth.jwksCache]: this.#jwks,
+      });
+      const claims = oauth.getValidatedIdTokenClaims(tokens);
+      if (claims === undefined || tokens.id_token === undefined) {
+        throw new SignInRefused("provider_error");
+      }
+      const userinfo = await oauth.processUserInfoResponse(
+        server,
+        client,
+        claims.sub,
+        await oauth.userInfoRequest(server, client, tokens.access_token, this.#http()),
+      );
+
+      return {
+        accessToken: tokens.access_token,
+        expiresIn: typeof tokens.expires_in === "number" ? tokens.expires_in : null,
+        refreshToken: tokens.refresh_token ?? null,
+        idToken: tokens.id_token,
+        scope: typeof tokens.scope === "string" ? tokens.scope : null,
+        claims: { ...claims },
+        person: {
+          sub: userinfo.sub,
+          name: typeof userinfo.name === "string" ? userinfo.name : null,
+          email: typeof userinfo.email === "string" ? userinfo.email : null,
+          email_verified: typeof userinfo.email_verified === "boolean" ? userinfo.email_verified : null,
+          picture: typeof userinfo.picture === "string" ? userinfo.picture : null,
+        },
+      };
+    });
+  }
+
+  async #discover(): Promise<oauth.AuthorizationServer> {
+    const { issuer, clock } = this.#settings;
+    const { metadata, maxAge } = await this.#call(async () => {
+      const response = await oauth.discoveryRequest(issuer, { algorithm: "oidc", ...this.#http() });
+      const maxAge = /(?:^|,)\s*max-age=(\d+)/i.exec(response.headers.get("Cache-Control") ?? "")?.[1];
+
+      // The document must name this issuer, exactly (Discovery §4.3).
+      return { metadata: await oauth.processDiscoveryResponse(issuer, response), maxAge };
+    });
+    // Every endpoint over https, as the issuer is; plain http only from a loopback issuer, in development.
+    for (const [name, value] of Object.entries(metadata)) {
+      if ((name.endsWith("_endpoint") || name === "jwks_uri") && typeof value === "string") {
+        const url = URL.canParse(value) ? new URL(value) : null;
+        if (url === null || (url.protocol !== "https:" && !(url.protocol === "http:" && issuer.protocol === "http:"))) {
+          throw new SignInRefused("provider_error");
+        }
+      }
+    }
+    const keep = maxAge === undefined ? DEFAULT_DISCOVERY_MS : Math.min(Number(maxAge) * 1000, MOST_DISCOVERY_MS);
+    this.#server = { metadata, until: clock.now() + keep };
+
+    return metadata;
+  }
+
+  #client(): oauth.Client {
+    // oauth4webapi reads the system clock: the skew makes it read this one, so `exp` and `iat` follow it.
+    const skew = Math.floor(this.#settings.clock.now() / 1000) - Math.floor(Date.now() / 1000);
+
+    return { client_id: this.#settings.clientId, [oauth.clockSkew]: skew };
+  }
+
+  #authentication(): oauth.ClientAuth {
+    return this.#settings.clientAuthentication === "client_secret_post"
+      ? oauth.ClientSecretPost(this.#settings.clientSecret)
+      : oauth.ClientSecretBasic(this.#settings.clientSecret);
+  }
+
+  #http() {
+    return {
+      [oauth.customFetch]: this.#settings.fetch,
+      // Plain http only to a loopback issuer, which createClavia has already checked: development.
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- deprecated to stand out, as it does here
+      ...(this.#settings.issuer.protocol === "http:" ? { [oauth.allowInsecureRequests]: true } : {}),
+    };
+  }
+
+  #check<T>(work: () => T): T {
+    try {
+      return work();
+    } catch (cause) {
+      throw refusal(cause);
+    }
+  }
+
+  async #call<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (cause) {
+      throw refusal(cause);
+    }
+  }
+}
+
+/** What went wrong, as a refusal: the issuer's `error` code kept, its description never. */
+function refusal(cause: unknown): SignInRefused {
+  if (cause instanceof SignInRefused) {
+    return cause;
+  }
+  if (cause instanceof oauth.AuthorizationResponseError) {
+    return new SignInRefused(cause.error === "access_denied" ? "access_denied" : "provider_error", {
+      code: cause.error,
+      cause,
+    });
+  }
+  if (cause instanceof oauth.ResponseBodyError) {
+    return new SignInRefused("provider_error", { code: cause.error, cause });
+  }
+  if (
+    cause instanceof oauth.OperationProcessingError ||
+    cause instanceof oauth.WWWAuthenticateChallengeError ||
+    cause instanceof oauth.UnsupportedOperationError
+  ) {
+    return new SignInRefused("provider_error", { cause });
+  }
+  // fetch rejects with a TypeError when nothing answers; oauth4webapi with one for an argument it refuses.
+  return new SignInRefused(isNetworkFailure(cause) ? "unreachable" : "provider_error", { cause });
+}
+
+function isNetworkFailure(cause: unknown): boolean {
+  return (
+    (cause instanceof TypeError &&
+      !("code" in cause && typeof cause.code === "string" && cause.code.startsWith("ERR_"))) ||
+    (cause instanceof DOMException && (cause.name === "AbortError" || cause.name === "TimeoutError"))
+  );
+}
