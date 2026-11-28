@@ -9,9 +9,17 @@ import { type ClaviaOptions, settings } from "./options.js";
 import { Provider } from "./provider.js";
 import { SignInRefused } from "./refused.js";
 import { isLocalPath } from "./return-to.js";
+import { signOut } from "./sign-out.js";
 
 /** How long a sign-in may take between the redirect and the callback, in seconds. */
 export const SIGN_IN_ATTEMPT_LIFETIME = 600;
+
+/** The routes under `routes.base`, and the one method each answers. */
+const ROUTES: Readonly<Record<string, "GET" | "POST">> = {
+  "sign-in": "GET",
+  callback: "GET",
+  "sign-out": "POST",
+};
 
 /** Clavia for an application signing people in, as a backend for frontend. */
 export interface Clavia {
@@ -22,6 +30,10 @@ export interface Clavia {
    *   path is refused (`400`); without one, the person lands on `/`.
    * - `GET {base}/callback` completes the sign-in and sends the browser to its `return_to`, or answers the
    *   `signInFailed` page.
+   * - `POST {base}/sign-out`, from a form of the application's own pages, ends the session, gives its refresh
+   *   token back and sends the browser to the issuer to end its session there, then to `signedOutPath`. A request
+   *   whose `Origin` is not `appUrl`'s is refused (`403`), and changes nothing; browsers send `Origin` on every
+   *   `POST`. There is no `GET` sign-out: an image tag on any site could fire one.
    *
    * Any other request answers `404` (`405` for another method on a route), so an application can mount
    * `handle` on `{base}/*` alone and leave everything else to its own routes.
@@ -186,11 +198,16 @@ export function createClavia(options: ClaviaOptions): Clavia {
     async handle(request) {
       const url = new URL(request.url);
       const route = url.pathname.startsWith(`${config.base}/`) ? url.pathname.slice(config.base.length + 1) : null;
-      if (route !== "sign-in" && route !== "callback") {
+      // Own keys only: `/auth/constructor` is no route.
+      const method = route !== null && Object.hasOwn(ROUTES, route) ? ROUTES[route] : undefined;
+      if (route === null || method === undefined) {
         return new Response("Not found.", { status: 404 });
       }
-      if (request.method !== "GET") {
-        return new Response("Method not allowed.", { status: 405, headers: { Allow: "GET" } });
+      if (request.method !== method) {
+        return new Response("Method not allowed.", { status: 405, headers: { Allow: method } });
+      }
+      if (route === "sign-out") {
+        return signOut(request, { config, provider, cookies, sessionKeys });
       }
 
       return route === "sign-in" ? signIn(request, url) : callback(request, url);
