@@ -6,6 +6,7 @@
 
 import { type Clock, systemClock } from "../clock.js";
 import { toBase64Url, utf8 } from "../encoding.js";
+import { checkProof } from "./dpop.js";
 
 /** How the fake provider is set up. */
 export interface FakeProviderOptions {
@@ -35,6 +36,12 @@ export interface FakeProviderOptions {
    * An ID token issued for a request with `acr_values` carries the first of them as its `acr`.
    */
   readonly acrValuesSupported?: readonly string[];
+  /**
+   * Whether every token request must carry a DPoP proof (RFC 9449), as for a client registered with
+   * `dpop_bound_access_tokens`: one without is `invalid_dpop_proof`. `false` by default, when a proof is welcome
+   * and binds the access token, and none gives a `Bearer` token.
+   */
+  readonly requireDpop?: boolean;
 }
 
 /** One answer to tamper with: the next ID token, as issued. */
@@ -96,6 +103,11 @@ export interface FakeProvider {
     revocation?: { readonly status: number };
     /** The next token endpoint answer, as an OAuth 2.0 error (`invalid_grant`, `server_error`…), 400 by default. */
     token?: { readonly error: string; readonly status?: number };
+    /**
+     * A DPoP nonce (RFC 9449 §8, §9): the next request with a proof is answered `use_dpop_nonce` with it, and
+     * every proof from then on must carry it.
+     */
+    dpopNonce?: string;
   };
 }
 
@@ -144,7 +156,12 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   const requests: FakeProviderRequest[] = [];
   const pushed = new Map<string, URLSearchParams>();
   const codes = new Map<string, Grant>();
-  const accessTokens = new Map<string, string>();
+  /** Live access tokens: whose, and the thumbprint of the DPoP key each is bound to (`cnf.jkt`), if any. */
+  const accessTokens = new Map<string, { readonly sub: string; readonly jkt: string | null }>();
+  const requireDpop = options.requireDpop ?? false;
+  /** The DPoP proofs' `jti`s seen, each accepted once; and the nonce proofs must carry, once one was asked for. */
+  const proofs = new Set<string>();
+  let dpopNonce: string | undefined;
   const revoked: string[] = [];
   /** Live refresh tokens, with what they were granted for. */
   const refreshTokens = new Map<string, URLSearchParams>();
@@ -212,21 +229,61 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
    * A token response for what was granted: a new access token and ID token, and a new refresh token unless
    * `keep` is the one to keep (no rotation: the response then names none).
    */
-  const tokens = async (granted: URLSearchParams, keep: string | null) => {
+  const tokens = async (granted: URLSearchParams, keep: string | null, jkt: string | null) => {
     const accessToken = `at_${random()}`;
-    accessTokens.set(accessToken, person.sub);
+    accessTokens.set(accessToken, { sub: person.sub, jkt });
     const refreshToken = keep ?? `rt_${random()}`;
     // What a refresh is granted for: the scope, never the sign-in's nonce.
     refreshTokens.set(refreshToken, new URLSearchParams({ scope: granted.get("scope") ?? "openid" }));
 
     return {
       access_token: accessToken,
-      token_type: "Bearer",
+      token_type: jkt === null ? "Bearer" : "DPoP",
       expires_in: lifetime,
       ...(keep === null ? { refresh_token: refreshToken } : {}),
       scope: granted.get("scope") ?? "openid",
       id_token: await issueIdToken(granted),
     };
+  };
+
+  /**
+   * The request's DPoP proof checked (RFC 9449 §4.3): the thumbprint of its key, `null` with no proof, or the
+   * refusal to answer with. A nonce asked for in `next.dpopNonce` is demanded here, from the next request with a
+   * proof, as a token endpoint (`400`) or a resource (`401` and a challenge) asks for it.
+   */
+  const dpopProof = async (
+    request: FakeProviderRequest,
+    as: "token" | "resource",
+    accessToken?: string,
+  ): Promise<{ readonly jkt: string | null } | Response> => {
+    const proof = request.headers.get("DPoP");
+    if (proof === null) {
+      return { jkt: null };
+    }
+    const refuse = (error: string, nonce?: string) => {
+      const headers: Record<string, string> = nonce === undefined ? {} : { "DPoP-Nonce": nonce };
+      if (as === "resource") {
+        return json({ error }, 401, { ...headers, "WWW-Authenticate": `DPoP error="${error}", algs="ES256"` });
+      }
+
+      return json({ error, error_description: `The fake provider: ${error}.` }, 400, headers);
+    };
+    if (next.dpopNonce !== undefined) {
+      dpopNonce = next.dpopNonce;
+      delete next.dpopNonce;
+
+      return refuse("use_dpop_nonce", dpopNonce);
+    }
+    const checked = await checkProof(
+      proof,
+      { method: request.method, url: request.url, now: Math.floor(clock.now() / 1000), nonce: dpopNonce, accessToken },
+      proofs,
+    );
+    if ("refused" in checked) {
+      return refuse(checked.refused === "nonce" ? "use_dpop_nonce" : "invalid_dpop_proof", dpopNonce);
+    }
+
+    return { jkt: checked.jkt };
   };
 
   const answer = async (request: FakeProviderRequest): Promise<Response> => {
@@ -270,9 +327,17 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         if (!authenticated(request)) {
           return oauthError("invalid_client", 401);
         }
+        const proof = await dpopProof(request, "token");
+        if (proof instanceof Response) {
+          return proof;
+        }
         const requestUri = `urn:ietf:params:oauth:request_uri:${random()}`;
         const parameters = new URLSearchParams(request.form);
         parameters.delete("client_secret");
+        // A pushed request with a proof binds the code to its key (RFC 9449 §10.1).
+        if (proof.jkt !== null) {
+          parameters.set("dpop_jkt", proof.jkt);
+        }
         pushed.set(requestUri, parameters);
 
         return json({ request_uri: requestUri, expires_in: 60 }, 201);
@@ -287,6 +352,13 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
 
           return oauthError(error, status ?? 400);
         }
+        const proof = await dpopProof(request, "token");
+        if (proof instanceof Response) {
+          return proof;
+        }
+        if (requireDpop && proof.jkt === null) {
+          return oauthError("invalid_dpop_proof");
+        }
         const grantType = request.form.get("grant_type");
         if (grantType === "refresh_token") {
           const used = request.form.get("refresh_token") ?? "";
@@ -299,7 +371,8 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
           }
           refreshes += 1;
 
-          return json(await tokens(granted, rotate ? null : used));
+          // A confidential client's refresh token is not bound (RFC 9449 §5); the new access token is, to the proof.
+          return json(await tokens(granted, rotate ? null : used, proof.jkt));
         }
         if (grantType !== "authorization_code") {
           return oauthError("unsupported_grant_type");
@@ -314,8 +387,13 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         if (challenge !== grant.parameters.get("code_challenge")) {
           return oauthError("invalid_grant");
         }
+        // A code bound to a key is redeemed with a proof by that key alone (RFC 9449 §10).
+        const bound = grant.parameters.get("dpop_jkt");
+        if (bound !== null && bound !== proof.jkt) {
+          return oauthError("invalid_dpop_proof");
+        }
 
-        return json(await tokens(grant.parameters, null));
+        return json(await tokens(grant.parameters, null, proof.jkt));
       }
       case "POST /oauth2/revoke": {
         if (!authenticated(request)) {
@@ -334,9 +412,29 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         return new Response(null, { status: 200 });
       }
       case "GET /userinfo": {
-        const token = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
-        if (!accessTokens.has(token)) {
-          return json({ error: "invalid_token" }, 401, { "WWW-Authenticate": 'Bearer error="invalid_token"' });
+        const [scheme = "", token = ""] = (request.headers.get("Authorization") ?? "").split(" ");
+        const issued = accessTokens.get(token);
+        const invalid = () =>
+          json({ error: "invalid_token" }, 401, {
+            "WWW-Authenticate": `${scheme === "DPoP" ? "DPoP" : "Bearer"} error="invalid_token"`,
+          });
+        if (issued === undefined || !["Bearer", "DPoP"].includes(scheme)) {
+          return invalid();
+        }
+        // A token bound to a key: as DPoP, with a proof by that key naming it (RFC 9449 §7); never as Bearer.
+        if (scheme === "DPoP" || issued.jkt !== null) {
+          if (scheme !== "DPoP") {
+            return invalid();
+          }
+          const proof = await dpopProof(request, "resource", token);
+          if (proof instanceof Response) {
+            return proof;
+          }
+          if (proof.jkt === null || (issued.jkt !== null && proof.jkt !== issued.jkt)) {
+            return json({ error: "invalid_dpop_proof" }, 401, {
+              "WWW-Authenticate": 'DPoP error="invalid_dpop_proof", algs="ES256"',
+            });
+          }
         }
         const extra = next.userinfo ?? {};
         delete next.userinfo;
