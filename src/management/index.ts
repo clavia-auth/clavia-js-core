@@ -20,7 +20,13 @@
  * @module
  */
 
-export { createManagementClient, type ManagementClient, type ManagementClientOptions } from "./client.js";
+export {
+  createManagementClient,
+  type MachineManagementClientOptions,
+  type ManagementClient,
+  type ManagementClientOptions,
+  type SuppliedTokenManagementClientOptions,
+} from "./client.js";
 export type { BinaryBody, CallOptions } from "./call.js";
 export { isManagementError, ManagementError, type ManagementErrorInit, type ProblemDetail } from "./error.js";
 export {

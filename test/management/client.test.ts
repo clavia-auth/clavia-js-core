@@ -6,7 +6,7 @@ import {
   createManagementClient,
   MANAGEMENT_SCOPES,
   ManagementError,
-  type ManagementClientOptions,
+  type MachineManagementClientOptions,
 } from "../../src/management/index.js";
 import {
   AUDIENCE,
@@ -31,7 +31,7 @@ const USER = {
   updated_at: "2026-11-28T12:00:00Z",
 };
 
-function setUp(fake: FakeClaviaOptions = {}, options: Partial<ManagementClientOptions> = {}) {
+function setUp(fake: FakeClaviaOptions = {}, options: Partial<MachineManagementClientOptions> = {}) {
   const clavia = new FakeClavia(fake);
   const time = clock();
   const client = createManagementClient({
