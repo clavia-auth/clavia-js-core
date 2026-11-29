@@ -1,0 +1,69 @@
+name: Documentation only?
+description: >-
+  Whether a push or a pull request changes anything but documentation, so that a job can skip the checks that
+  read none of it and still report success under its own name, as the ruleset's required checks need (a skipped
+  workflow or a skipped matrix job never reports one).
+
+inputs:
+  documentation:
+    description: An extended regular expression for the paths that are documentation alone.
+    default: '\.md$'
+  except:
+    description: An extended regular expression for paths that match `documentation` but that a check reads.
+    default: ""
+
+outputs:
+  code:
+    description: >-
+      'true' when anything but documentation changed, or when it cannot be told (no base, a manual run); 'false'
+      when every changed file is documentation.
+    value: ${{ steps.changes.outputs.code }}
+  files:
+    description: >-
+      When `code` is 'false', the documentation files changed and still there (a deleted one is not), one per line,
+      for the checks that do read them (Prettier); empty otherwise.
+    value: ${{ steps.changes.outputs.files }}
+
+runs:
+  using: composite
+  steps:
+    - id: changes
+      shell: bash
+      env:
+        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        DOCUMENTATION: ${{ inputs.documentation }}
+        EXCEPT: ${{ inputs.except }}
+      run: |
+        code=true
+        changed=
+        # Comparing two commits needs their trees only: the base is fetched alone, the checkout stays shallow.
+        if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]] && git fetch -q --depth=1 origin "$BASE" 2>/dev/null; then
+          # No rename detection: a file renamed to a .md one is listed under its old name too, so it is not taken
+          # for documentation. Names unquoted, as the checks are given them.
+          files=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD)
+          if [[ -n "$files" ]]; then
+            code=false
+            while IFS= read -r file; do
+              if [[ ! "$file" =~ $DOCUMENTATION ]] || [[ -n "$EXCEPT" && "$file" =~ $EXCEPT ]]; then
+                code=true
+                break
+              fi
+            done <<<"$files"
+          fi
+          if [[ "$code" == false ]]; then
+            changed=$(git -c core.quotePath=false diff --name-only --no-renames --diff-filter=d "$BASE" HEAD)
+          fi
+        fi
+        # A multi-line output, between delimiters no file name can be.
+        delimiter="files_$(openssl rand -hex 16)"
+        {
+          echo "code=$code"
+          echo "files<<$delimiter"
+          if [[ -n "$changed" ]]; then
+            echo "$changed"
+          fi
+          echo "$delimiter"
+        } >> "$GITHUB_OUTPUT"
+        if [[ "$code" == false ]]; then
+          echo "::notice::Documentation alone changed: the checks that read none of it are skipped."
+        fi
