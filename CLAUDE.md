@@ -52,6 +52,11 @@ and DPoP follow in their own slices.
   sign-in and sealed with the session; proofs by oauth4webapi's DPoP handles, kept per key with the nonces their
   servers asked for; `clavia.fetch()` calls an API with them), cookies, return paths, and `SignInRefused`. Every
   failure of a sign-in is a `SignInRefused`, and the issuer's `error_description` is never kept.
+- `src/api/` is `@clavia-auth/core/api`: access token checks for an API (`verifier.ts`: credentials from the
+  `Authorization` header only, a JWT verified locally or any token introspected, then the DPoP binding, then the
+  route's scopes and level), the issuer's discovery and keys (`issuer.ts`: a key used only with its own algorithm),
+  DPoP proofs (`dpop.ts`: `htu` built by setting the request's path on a copy of the configured URL, never by
+  resolving it as a reference), and `TokenRefused`, which renders its challenge (`refused.ts`).
 - `src/urls.ts` holds what every entry point checks: https URLs (http to loopback only) and no browser.
 - `src/testing/` is `@clavia-auth/core/testing`: the store contracts (`SessionStoreContract`,
   `AttemptStoreContract`, `ReplayCacheContract`), as cases any test runner runs, and `fakeProvider`, an OpenID Connect provider issuing
@@ -73,6 +78,9 @@ and DPoP follow in their own slices.
   `paths` checks it against `src`, Node.js runs it against `dist`. It is not published; the e2e tests drive it. The
   stack is started with `test/e2e/compose.override.yaml` merged in, so Clavia's containers reach the example's
   back-channel logout URI on the host (`app.clavia.test`).
+- `examples/api/` is an API on the core alone (`@clavia-auth/core/api`), run with `node examples/api/server.ts`; the
+  e2e tests register its APIs and machine clients through the Management API and grant them from Clavia's shell
+  (`clients:grant`, the only way a grant is written).
 - Releasing is `docs/RELEASING.md`: a tag publishes on npm with provenance.
 
 ## Rules
