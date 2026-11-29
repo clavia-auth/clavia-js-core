@@ -33,13 +33,24 @@ jobs:
       CLAVIA_TEST_REDIS_URL: redis://localhost:6379/15
     steps:
       - uses: actions/checkout@v7
+      # Documentation alone (*.md) is read by Prettier only: it checks the files changed, the other steps are
+      # skipped, and the job still reports.
+      - id: changes
+        uses: ./.github/actions/documentation-only
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run check
-      - run: npm run build
+      - if: steps.changes.outputs.code == 'true'
+        run: npm run check
+      - name: Prettier, on the documentation changed
+        if: steps.changes.outputs.code == 'false' && steps.changes.outputs.files != ''
+        env:
+          FILES: ${{ steps.changes.outputs.files }}
+        run: printf '%s\n' "$FILES" | xargs -d '\n' npx prettier --check --
+      - if: steps.changes.outputs.code == 'true'
+        run: npm run build
 
   # The client is generated from the Management API document of the Clavia release package.json states
   # (clavia.release): fetched again from that release and generated again, nothing may differ from what is
@@ -50,13 +61,21 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+      # Documentation alone (*.md) is read by neither the document nor the client: the steps below are skipped, and
+      # the job still reports.
+      - id: changes
+        uses: ./.github/actions/documentation-only
       - uses: actions/setup-node@v7
+        if: steps.changes.outputs.code == 'true'
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run contract -- --fetch
+      - if: steps.changes.outputs.code == 'true'
+        run: npm ci
+      - if: steps.changes.outputs.code == 'true'
+        run: npm run contract -- --fetch
       - name: Nothing differs
+        if: steps.changes.outputs.code == 'true'
         run: |
           git diff --exit-code -- contract src/management/generated \
             || { echo "::error::The client and the document part: run 'npm run contract -- --fetch' and commit."; exit 1; }
