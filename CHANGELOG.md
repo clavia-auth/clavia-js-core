@@ -7,49 +7,57 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
+Sessions ended at Clavia end in the application too; an API asking for a stronger sign-in sends the person
+through a step-up; tokens can be bound to a key (DPoP); and an API can check Clavia's access tokens with
+`@clavia-auth/core/api`. Tested against Clavia 0.6.1 and `edge`, end to end: back-channel logout, step-up, DPoP
+sign-in and refresh, and an example API accepting JWT, opaque and DPoP-bound tokens. The Management API client is
+unchanged, still generated from Clavia 0.6.1.
+
 ### Changed
 
 - **Breaking:** `createClavia` requires a `replayCache`, where back-channel logout tokens are remembered so each is
-  accepted once; it refuses to start without one. Pass `replayCache: redisReplayCache(redis)` (from
+  accepted once, and refuses to start without one. Pass `replayCache: redisReplayCache(redis)` (from
   `@clavia-auth/core/redis`, on the Redis the sessions use), or `replayCache: memoryReplayCache({ production })` in
-  development. Back-channel logout is then always served.
+  development.
 
 ### Added
 
-- Back-channel logout (OpenID Connect Back-Channel Logout 1.0): `POST /auth/backchannel-logout` ends every session
-  of the `sid` a logout token names, or of its `sub`, when a session ends at the issuer (an operator, a
+- **Back-channel logout** (OpenID Connect Back-Channel Logout 1.0): `POST /auth/backchannel-logout` ends every
+  session of the `sid` a logout token names, or of its `sub`, when a session ends at Clavia (an operator, a
   deactivation, SCIM). The token is checked as §2.6 says, and accepted once. Register
   `{appUrl}/auth/backchannel-logout` as the client's back-channel logout URI.
-- `ReplayCache`, the port that remembers each logout token: `memoryReplayCache` (tests, one development process),
-  `redisReplayCache` in `@clavia-auth/core/redis`, and `ReplayCacheContract` in `@clavia-auth/core/testing`.
-- Step-up (RFC 9470): `stepUpRequired(response)` reads an API's `insufficient_user_authentication` challenge as a
-  `StepUpRequired` (in the `ClaviaError` union), whose `signInPath()` sends the person to sign in again at the
-  level the API asks for. `/auth/sign-in` takes `acr_values` (kept only when the issuer advertises every value) and
-  `max_age`, and the new session replaces the one the browser had.
-- `fakeProvider` mints logout tokens, good and bad, advertises `acr_values_supported`, and records the
-  authorization requests it was sent.
-- DPoP (RFC 9449), with `dpop: true`, for a client registered with `dpop_bound_access_tokens`: every session gets
-  an ES256 key of its own, made at sign-in and sealed with the session, and the pushed request, the token endpoint
-  (sign-in and refresh) and userinfo carry a proof made with it, so the access token is bound to that key. A nonce
-  the issuer asks for (`use_dpop_nonce`) is sent from then on.
-- `clavia.fetch(request, input, init)`: calls an API with the session's access token, refreshed first when due, as
-  `DPoP` with a proof naming it when the session has a key (retried once with the API's nonce), as `Bearer`
-  otherwise. It follows no redirect, throws `StepUpRequired` when the API asks for a stronger sign-in, and is
-  `null` without a session.
-- `fakeProvider` checks DPoP proofs at the pushed request, the token endpoint and userinfo, binds access tokens to
-  their key, asks for a nonce once on request (`next.dpopNonce`), and can require proofs (`requireDpop`).
-- `@clavia-auth/core/api`, access token checks for an API that speaks `Request` (Hono, Bun, Deno, a Next.js route
-  handler): `createVerifier(…).verify(request, { scopes, acr, maxAge })`. A JWT access token (RFC 9068) is
-  verified locally, with the issuer's key named by `kid` and that key's own algorithm, `typ` `at+jwt`, `iss` exact
-  and `aud` before any scope; an opaque one (Clavia's default) by introspection (RFC 7662), kept only with
-  `cacheFor`. A DPoP-bound token (RFC 9449 §7) needs a proof for the API's configured URL, never the request's
-  `Host`, each proof accepted once through a `replayCache` (required). Credentials are read from the
-  `Authorization` header only.
-- `TokenRefused` (in the `ClaviaError` union), whose `response()` is the refusal to send: the status, the RFC 6750,
-  RFC 9449 or RFC 9470 challenge, and `Cache-Control: no-store`. `verifier.metadataRoute()` serves the API's RFC
-  9728 metadata, which every challenge names.
-- `fakeProvider().apiToken()` issues access tokens for an API, JWT or opaque, and the fake answers introspection;
-  `dpopProver()` in `@clavia-auth/core/testing` makes DPoP proofs, good and bad.
+- **Step-up** (RFC 9470): `stepUpRequired(response)` reads an API's `insufficient_user_authentication` challenge as
+  a `StepUpRequired`, whose `signInPath()` sends the person to sign in again at the level the API asks for.
+  `/auth/sign-in` takes `acr_values` (kept only when the issuer advertises every value) and `max_age`, and the new
+  session replaces the old one.
+- **DPoP** (RFC 9449), with `dpop: true`, for a client registered with `dpop_bound_access_tokens`: each session gets
+  a key of its own, made at sign-in and sealed with it, and every token request and userinfo call carries a proof
+  made with it, so a stolen access token is of no use without the key. A nonce the issuer asks for is handled.
+- **`clavia.fetch(request, input, init)`** calls the application's APIs with the session's access token, refreshed
+  first when due, with a DPoP proof when the session has a key. It follows no redirect, throws `StepUpRequired`
+  when the API asks for a stronger sign-in, and is `null` without a session.
+- **`@clavia-auth/core/api`**, access token checks for an API that speaks `Request` (Hono, Bun, Deno, a Next.js
+  route handler): `createVerifier(…).verify(request, { scopes, acr, maxAge })`.
+  - A JWT access token (RFC 9068) is checked locally: the issuer's key named by `kid` and that key's own algorithm,
+    `typ` `at+jwt`, `iss` exact, `aud` before any scope. An opaque token (Clavia's default) is checked by
+    introspection (RFC 7662), cached only with `cacheFor` (at most 60 seconds).
+  - A DPoP-bound token needs a proof for the API's configured URL, never the request's `Host`, each proof accepted
+    once through a `replayCache` (required).
+  - A refusal is a `TokenRefused`, whose `response()` carries the status, the RFC 6750, RFC 9449 or RFC 9470
+    challenge and `Cache-Control: no-store`. `verifier.metadataRoute()` serves the API's RFC 9728 metadata.
+- **`ReplayCache`**, the port remembering what may be used once: `memoryReplayCache`, `redisReplayCache` and
+  `ReplayCacheContract`.
+- **`@clavia-auth/core/testing`**: `fakeProvider` mints logout tokens (good and bad), advertises
+  `acr_values_supported`, checks DPoP proofs and binds tokens, issues API tokens (JWT or opaque) and answers
+  introspection; `dpopProver()` makes DPoP proofs for an API's tests.
+
+### Security
+
+- A DPoP proof is checked against the API's own URL: a request path such as `//other.example/x` is never read as
+  another host.
+- A logout token is remembered only once every other check passed, so a forged one uses up nothing.
 
 ## [0.2.1] - 2026-11-29
 
@@ -126,7 +134,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/clavia-auth/clavia-js-core/releases/tag/v0.1.0
