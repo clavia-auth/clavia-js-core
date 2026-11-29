@@ -2,7 +2,7 @@
 
 `@clavia-auth/core` · [npm](https://www.npmjs.com/package/@clavia-auth/core)
 
-The framework-free TypeScript core of the Clavia SDKs, on the Fetch API, Web Crypto and Promises. The SDKs are designed in clavia's `docs/design/sdks.md` ([clavia#224](https://github.com/clavia-auth/clavia/issues/224)); the first entry point is here, the rest follows.
+The framework-free TypeScript core of the Clavia SDKs, on the Fetch API, Web Crypto and Promises. The SDKs are designed in clavia's `docs/design/sdks.md` ([clavia#224](https://github.com/clavia-auth/clavia/issues/224)); the first entry point is here, the rest follows here.
 
 ## The Management API
 
