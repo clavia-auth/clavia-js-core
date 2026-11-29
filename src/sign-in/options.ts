@@ -82,6 +82,20 @@ export interface ClaviaOptions {
    * registered with `dpop_bound_access_tokens`, which the issuer refuses without proofs (`invalid_dpop_proof`).
    */
   readonly dpop?: boolean;
+  /**
+   * The algorithm the issuer signs this client's ID tokens with, as the client is registered: OpenID Connect
+   * Registration's `id_token_signed_response_alg`, `"RS256"` by default, as that specification's own default and
+   * Clavia's. ID tokens are held to it (OIDC Core §3.1.3.7 step 7), and so are back-channel logout tokens, signed
+   * as ID tokens are (Back-Channel Logout 1.0 §2.4); a token signed with another algorithm, even by the issuer's own
+   * key, is refused. A key-pair algorithm only (`RS256`, `PS256`, `ES256`, `EdDSA`…): never `none`, never `HS*`, a
+   * secret shared with the client. The issuer's discovery must advertise it in `id_token_signing_alg_values_supported`.
+   *
+   * @example
+   * ```ts
+   * createClavia({ …, idTokenSigningAlgorithm: "ES256" }); // an issuer registered to sign this client's tokens with ES256
+   * ```
+   */
+  readonly idTokenSigningAlgorithm?: string;
   /** The Fetch API to call the issuer with, and `clavia.fetch()` the APIs; the global `fetch` by default. */
   readonly fetch?: typeof fetch;
   /** The time; the system clock by default. */
@@ -115,9 +129,25 @@ export interface Settings {
   readonly onSignedIn: ClaviaOptions["onSignedIn"];
   readonly signInFailed: ClaviaOptions["signInFailed"];
   readonly dpop: boolean;
+  readonly idTokenSigningAlgorithm: string;
   readonly fetch: typeof fetch;
   readonly clock: Clock;
 }
+
+/** The algorithms an ID token or a logout token may be signed with: key pairs only, never `none` or `HS*`. */
+export const TOKEN_SIGNING_ALGORITHMS: readonly string[] = [
+  "RS256",
+  "RS384",
+  "RS512",
+  "PS256",
+  "PS384",
+  "PS512",
+  "ES256",
+  "ES384",
+  "ES512",
+  "EdDSA",
+  "Ed25519",
+];
 
 /** Checks every option at start: a mistake is a `TypeError` or a `RangeError` now, not a failed sign-in later. */
 export function settings(options: ClaviaOptions): Settings {
@@ -205,9 +235,23 @@ export function settings(options: ClaviaOptions): Settings {
     onSignedIn: options.onSignedIn,
     signInFailed: options.signInFailed,
     dpop: dpop(options.dpop),
+    idTokenSigningAlgorithm: idTokenSigningAlgorithm(options.idTokenSigningAlgorithm),
     fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
     clock: options.clock ?? systemClock,
   };
+}
+
+function idTokenSigningAlgorithm(value: unknown): string {
+  if (value === undefined) {
+    return "RS256";
+  }
+  if (typeof value !== "string" || !TOKEN_SIGNING_ALGORITHMS.includes(value)) {
+    throw new TypeError(
+      `idTokenSigningAlgorithm is one of ${TOKEN_SIGNING_ALGORITHMS.join(", ")}: never none, never HS*, a secret shared with the client.`,
+    );
+  }
+
+  return value;
 }
 
 function dpop(value: unknown): boolean {

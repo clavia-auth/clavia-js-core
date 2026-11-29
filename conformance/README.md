@@ -52,11 +52,11 @@ The report is in `conformance/.work/report`: `results.json` (every outcome), `re
 
 ## Results (2026-11-30)
 
-| Plan                   | Modules | Outcome                                 |
-| ---------------------- | ------- | --------------------------------------- |
-| Basic RP               | 14      | 13 passed, 1 skipped                    |
-| Config RP              | 6       | 4 passed, 1 skipped, 1 failed           |
-| Back-Channel RP logout | 8       | 8 failed: clavia-auth/clavia-js-core#49 |
+| Plan                   | Modules | Outcome                       |
+| ---------------------- | ------- | ----------------------------- |
+| Basic RP               | 14      | 13 passed, 1 skipped          |
+| Config RP              | 6       | 4 passed, 1 skipped, 1 failed |
+| Back-Channel RP logout | 8       | 8 passed                      |
 
 **What the core refuses, and passes for.** These modules hand it an ID token it must refuse, and it does, before
 calling anything else:
@@ -90,15 +90,20 @@ to support unsigned (alg: none) id_tokens this is okay". The core never accepts 
 state change: FINISHED -> RUNNING" }`, so the run fails if the module passes, or fails for any other reason. A
   bare `FAILED` would hide a real failure of the same module behind this accepted one.
 
-**Failed: all of Back-Channel RP logout,** with the suite's "Read timed out" on its POST of the logout token.
+**Back-Channel RP logout: all eight pass.** The suite posts the logout token and answers nothing else for that test
+until the relying party has answered it. The core used to call the issuer while checking the token (discovery,
+sent with `max-age=0`, and the keys), so each waited for the other until the suite gave up ("Read timed out").
+Since clavia-auth/clavia-js-core#49, checking a logout token reads what the core already holds (the discovery
+document last read, the keys that checked the ID tokens) and calls the issuer only for a `kid` it doesn't know.
+The token is refused, as it must be, with no event or the wrong one (`no-event`, `wrong-event`), a `nonce`
+(`with-nonce`), another `aud` or `iss` (`wrong-aud`, `wrong-iss`), or unsigned (`alg-none`); and accepted when
+right (`rpinitlogout`).
 
-- **What happens:** while it checks the token, the core calls the issuer. It reads discovery again, because the
-  suite sends it with `max-age=0`, and it fetches the keys into the logout-token key set. But the suite sends the
-  logout token synchronously, and answers nothing else for that test until the relying party has answered it: each
-  waits for the other until the suite gives up.
-- **Clavia isn't affected:** it sends logout tokens from its scheduler, so this never deadlocks there.
-- **The fix:** checking a logout token should need no call to the issuer once its keys are known.
-  clavia-auth/clavia-js-core#49 is that change, and these eight modules move with it.
+`wrong-alg` signs the logout token with one of the issuer's own keys, but with ES256, while the client is
+registered with no `id_token_signed_response_alg` and so expects RS256 (Registration §2): it must be refused, a
+logout token being signed as an ID token is (Back-Channel Logout §2.4). Since clavia-auth/clavia-js-core#55, both are
+held to `idTokenSigningAlgorithm`, the algorithm the client is registered with (RS256 by default), rather than to
+every algorithm discovery advertises (the suite advertises RS256 and ES256).
 
 **Key rotation.** Both `signing-key-rotation` modules pass. For the second one, the harness signs in again just
 over a minute after the first sign-in: the core fetches the issuer's keys again on an unknown `kid`, at most once a

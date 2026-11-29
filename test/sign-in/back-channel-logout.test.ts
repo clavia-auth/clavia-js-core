@@ -160,6 +160,68 @@ describe("back-channel logout", () => {
     expect(keys()).toBe(fetched + 1);
   });
 
+  it("checks a logout token with no call to the issuer once its keys are known, discovery past its max-age too", async () => {
+    const { clavia, fake, signIn, logout, time } = await setUp();
+    const session = await signIn();
+    // Discovery's max-age is long past: checking a logout token reads what the core already holds.
+    time.advance(25 * 60 * 60 * 1000);
+    const calls = fake.requests.length;
+
+    expect((await logout()).status).toBe(200);
+
+    expect(fake.requests.length).toBe(calls);
+    expect(await clavia.session(session())).toBeNull();
+  });
+
+  it("checks a later logout token with no call either, the keys kept between them", async () => {
+    const { fake, signIn, logout } = await setUp();
+    await signIn();
+    expect((await logout()).status).toBe(200);
+    const calls = fake.requests.length;
+
+    expect((await logout()).status).toBe(200);
+
+    expect(fake.requests.length).toBe(calls);
+  });
+
+  it("fetches the keys once for a kid none of the held keys has, then not again within the minute", async () => {
+    const { fake, signIn, logout } = await setUp();
+    await signIn();
+    const keys = () => fake.requests.filter((request) => request.url.pathname === "/.well-known/jwks.json").length;
+    const discovery = () =>
+      fake.requests.filter((request) => request.url.pathname.endsWith("openid-configuration")).length;
+    const [fetched, discovered] = [keys(), discovery()];
+
+    expect((await logout({ header: { kid: "rotated-1" } })).status).toBe(400);
+    expect((await logout({ header: { kid: "rotated-2" } })).status).toBe(400);
+
+    expect(keys()).toBe(fetched + 1);
+    expect(discovery()).toBe(discovered);
+  });
+
+  it("refuses a logout token signed with another algorithm the issuer advertises, though by its own key", async () => {
+    const { logout } = await setUp();
+
+    // The client is registered with RS256 (the default): an ES256 signature by the issuer's ES256 key is refused.
+    expect((await logout({ signedWith: "other-algorithm" })).status).toBe(400);
+    expect((await logout()).status).toBe(200);
+  });
+
+  it("accepts the algorithm the client is registered with, and refuses RS256 then", async () => {
+    const { logout } = await setUp({ idTokenSigningAlgorithm: "ES256" }, { signingAlgorithm: "ES256" });
+
+    expect((await logout()).status).toBe(200);
+    expect((await logout({ signedWith: "other-algorithm" })).status).toBe(400);
+  });
+
+  it("still fetches the keys when a logout token is the first thing it checks", async () => {
+    const { fake, logout } = await setUp();
+
+    expect((await logout()).status).toBe(200);
+
+    expect(fake.requests.some((request) => request.url.pathname === "/.well-known/jwks.json")).toBe(true);
+  });
+
   it.each([
     ["a GET", () => new Request(ROUTE)],
     [

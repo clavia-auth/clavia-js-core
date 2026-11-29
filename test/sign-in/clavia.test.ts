@@ -104,6 +104,9 @@ describe("createClavia", () => {
     ],
     ["routes outside the application", { routes: { base: "//evil.example" } }, /routes.base is a local path/],
     ["a scope with a space", { scopes: ["openid profile"] }, /scope tokens/],
+    ["an unsigned ID token algorithm", { idTokenSigningAlgorithm: "none" }, /idTokenSigningAlgorithm.*never none/],
+    ["a shared-secret algorithm", { idTokenSigningAlgorithm: "HS256" }, /idTokenSigningAlgorithm.*never HS/],
+    ["an algorithm it doesn't know", { idTokenSigningAlgorithm: "RS1" }, /idTokenSigningAlgorithm is one of/],
   ])("refuses %s", (_, options, message) => {
     expect(() => createClavia({ ...base, ...options })).toThrow(message);
   });
@@ -123,6 +126,35 @@ describe("createClavia", () => {
     vi.stubGlobal("document", {});
 
     expect(() => createClavia(base)).toThrow(/not in a browser/);
+  });
+});
+
+describe("the ID token's signing algorithm", () => {
+  it("is RS256 by default", async () => {
+    const setup = await setUp();
+
+    expect((await signIn(setup)).status).toBe(303);
+    expect(setup.created).toHaveLength(1);
+  });
+
+  it("is the one the client is registered with, and another is refused", async () => {
+    const registered = await setUp({ idTokenSigningAlgorithm: "ES256" }, { signingAlgorithm: "ES256" });
+    expect((await signIn(registered)).status).toBe(303);
+
+    const other = await setUp({ idTokenSigningAlgorithm: "ES256" });
+    // The issuer signs with RS256, which it advertises too: not what this client is registered with.
+    expect((await signIn(other)).status).toBe(502);
+    expect(other.created).toHaveLength(0);
+  });
+
+  it("refuses the first sign-in, as it starts, when the issuer doesn't advertise it", async () => {
+    const setup = await setUp({ idTokenSigningAlgorithm: "PS256" });
+
+    const response = await setup.clavia.handle(new Request(`${APP}/auth/sign-in`));
+
+    expect(response.status).toBe(502);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(setup.fake.authorizations).toHaveLength(0);
   });
 });
 
@@ -401,7 +433,8 @@ describe("the callback", () => {
     ["no signature (alg: none)", { signedWith: "none" as const }],
     ["a key the issuer never published", { signedWith: "foreign" as const }],
     ["a kid the issuer never published", { header: { kid: "another-key" } }],
-    ["a header naming another algorithm than the key's", { header: { alg: "RS256" } }],
+    ["a header naming another algorithm than the key's", { header: { alg: "ES256" } }],
+    ["a signature by the issuer's key for another algorithm it advertises", { signedWith: "other-algorithm" as const }],
     ["an HMAC algorithm", { header: { alg: "HS256" } }],
   ])("refuses an ID token with %s, and makes no session", async (_, tampering) => {
     const setup = await setUp();
