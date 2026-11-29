@@ -7,6 +7,14 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
+Checking a back-channel logout token no longer calls the issuer, and ID and logout tokens are held to the
+algorithm the client is registered with. The core now passes the OpenID Foundation's Basic RP plan and every
+Back-Channel RP logout module, and Config RP but for one module whose test ends before a userinfo call
+(`conformance/README.md`). Tested against Clavia 0.6.1 and `edge`. **Breaking** for an issuer that signs with
+anything but RS256: set `idTokenSigningAlgorithm` (see Changed).
+
 ### Changed
 
 - **ID tokens and back-channel logout tokens are held to the algorithm the client is registered with,**
@@ -194,7 +202,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.1...v0.3.0
