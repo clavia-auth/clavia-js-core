@@ -75,6 +75,12 @@ and DPoP follow in their own slices.
   breaking).
 - `test/` holds the unit tests (Vitest, against `test/support/fake-clavia.ts`); `test/e2e/` the end-to-end tests
   against clavia's stack (`test/e2e/README.md`), run by `npm run e2e`, not by `npm run check`.
+- `conformance/` runs the OpenID Foundation's relying-party plans (Basic RP, Config RP, Back-Channel RP logout)
+  with `createClavia` as the relying party and the suite as the issuer (`conformance/README.md`): `run.sh` builds
+  and starts the suite, `harness.mjs` drives the core (from `dist/`, its public API only) through each module and
+  compares every outcome with `baseline.json`. Nightly, and on a pull request touching it
+  (`.github/workflows/conformance.yml`). A module whose outcome changes, either way, fails the run: update the
+  baseline in the change that moved it (`conformance/run.sh --write-baseline`), and explain it in the README.
 - `examples/core/` is an application on the core alone (Node.js's HTTP server, Redis), run with
   `node examples/core/server.ts` after `npm run build`. It imports the package by its name: `tsconfig.json`'s
   `paths` checks it against `src`, Node.js runs it against `dist`. It is not published; the e2e tests drive it. The
