@@ -7,6 +7,13 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- `createManagementClient({ baseUrl, accessToken })`: the Management API called with a token the application
+  supplies, such as the signed-in person's, who then sees only what their roles allow. `accessToken` is asked
+  before every call; no client credentials are taken, and a `401` is not retried. The machine-client shape is
+  unchanged; the two are exclusive.
+
 ## [0.4.0] - 2026-11-29
 
 A route's sign-in level and age no longer apply to a client acting as itself, which `AccessToken.machine` now

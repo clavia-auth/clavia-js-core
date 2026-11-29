@@ -5,8 +5,8 @@ import { randomBytes } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { ManagementError } from "../../src/management/index.js";
-import { DOMAIN, management } from "./support/stack.js";
+import { createManagementClient, ManagementError } from "../../src/management/index.js";
+import { DOMAIN, ISSUER, machineClient, management, stackFetch } from "./support/stack.js";
 
 const client = management();
 
@@ -39,5 +39,44 @@ describe("the Management API, on Clavia's stack", () => {
     expect((error as ManagementError).errors.length + ((error as ManagementError).detail?.length ?? 0)).toBeGreaterThan(
       0,
     );
+  });
+
+  it("is called with a token the application supplies, taken here by client credentials outside the SDK", async () => {
+    const { clientId, clientSecret } = machineClient();
+    let asked = 0;
+    const supplied = createManagementClient({
+      baseUrl: `https://management.${DOMAIN}/api/v1`,
+      fetch: stackFetch,
+      accessToken: async () => {
+        asked += 1;
+        const answer = await stackFetch(`${ISSUER}/oauth2/token`, {
+          method: "POST",
+          headers: {
+            Authorization: `Basic ${btoa(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`)}`,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({
+            grant_type: "client_credentials",
+            audience: `https://management.${DOMAIN}/api/v1/`,
+          }),
+        });
+        const { access_token } = (await answer.json()) as { access_token: string };
+
+        return access_token;
+      },
+    });
+
+    const page = await supplied.users.list({ q: email });
+
+    expect(page.items.map((user) => user.email)).toContain(email);
+    expect(asked).toBe(1);
+    const refused: unknown = await createManagementClient({
+      baseUrl: `https://management.${DOMAIN}/api/v1`,
+      fetch: stackFetch,
+      accessToken: () => "not-a-token",
+    })
+      .users.list()
+      .catch((reason: unknown) => reason);
+    expect((refused as ManagementError).status).toBe(401);
   });
 });
