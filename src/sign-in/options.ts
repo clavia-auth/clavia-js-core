@@ -57,10 +57,9 @@ export interface ClaviaOptions {
   readonly attempts: AttemptStore;
   /**
    * Where back-channel logout tokens are remembered, so each is accepted once (`memoryReplayCache` in
-   * development, `redisReplayCache` in production). Without it, `POST {base}/backchannel-logout` answers `501`:
-   * back-channel logout is off.
+   * development, `redisReplayCache` in production): `POST {base}/backchannel-logout` is always served.
    */
-  readonly replayCache?: ReplayCache;
+  readonly replayCache: ReplayCache;
   /**
    * Called once a person has signed in, before the session is made: returns the session's `data`, or `false`
    * to refuse the sign-in (`access_denied`). Returning nothing keeps `data` at `null`.
@@ -105,7 +104,7 @@ export interface Settings {
   readonly signedOutUrl: URL;
   readonly sessions: SessionStore;
   readonly attempts: AttemptStore;
-  readonly replayCache: ReplayCache | null;
+  readonly replayCache: ReplayCache;
   readonly onSignedIn: ClaviaOptions["onSignedIn"];
   readonly signInFailed: ClaviaOptions["signInFailed"];
   readonly fetch: typeof fetch;
@@ -145,12 +144,13 @@ export function settings(options: ClaviaOptions): Settings {
   // Checked at run time too: an application in JavaScript passes what it likes.
   const replayCache: unknown = options.replayCache;
   if (
-    replayCache !== undefined &&
-    (typeof replayCache !== "object" ||
-      replayCache === null ||
-      typeof (replayCache as ReplayCache).claim !== "function")
+    typeof replayCache !== "object" ||
+    replayCache === null ||
+    typeof (replayCache as ReplayCache).claim !== "function"
   ) {
-    throw new TypeError("replayCache, when given, is a ReplayCache: an object with claim(key, ttl).");
+    throw new TypeError(
+      "replayCache is required: where back-channel logout tokens are remembered (redisReplayCache, or memoryReplayCache in development).",
+    );
   }
 
   const absoluteLifetime = within(
@@ -193,7 +193,7 @@ export function settings(options: ClaviaOptions): Settings {
     signedOutUrl: new URL(signedOutPath, appUrl),
     sessions: options.sessions,
     attempts: options.attempts,
-    replayCache: options.replayCache ?? null,
+    replayCache: options.replayCache,
     onSignedIn: options.onSignedIn,
     signInFailed: options.signInFailed,
     fetch: options.fetch ?? globalThis.fetch.bind(globalThis),

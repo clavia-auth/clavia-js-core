@@ -5,6 +5,7 @@ import {
   createClavia,
   isClaviaError,
   memoryAttemptStore,
+  memoryReplayCache,
   memorySessionStore,
   type SessionStore,
   SignInRefused,
@@ -40,6 +41,7 @@ async function setUp(options: Partial<ClaviaOptions> = {}, provider: FakeProvide
     sessionKey: KEY,
     sessions: recording,
     attempts,
+    replayCache: memoryReplayCache({ production: false, clock: time }),
     fetch: fake.fetch,
     clock: time,
     ...options,
@@ -83,6 +85,7 @@ describe("createClavia", () => {
     sessionKey: KEY,
     sessions: memorySessionStore({ production: false }),
     attempts: memoryAttemptStore({ production: false }),
+    replayCache: memoryReplayCache({ production: false }),
   };
 
   it.each([
@@ -434,6 +437,7 @@ describe("the callback", () => {
       sessionKey: KEY,
       sessions: setup.sessions,
       attempts: memoryAttemptStore({ production: false }),
+      replayCache: memoryReplayCache({ production: false }),
       fetch: flaky,
     });
     const restarted = await clavia.handle(new Request(`${APP}/auth/sign-in`));

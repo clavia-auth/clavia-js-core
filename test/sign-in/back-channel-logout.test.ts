@@ -188,22 +188,10 @@ describe("back-channel logout", () => {
     expect(await response.json()).toEqual({ error: "invalid_request" });
   });
 
-  it("answers 501 without a replay cache: back-channel logout is off", async () => {
-    const { clavia, fake } = await setUp({ replayCache: undefined as unknown as ReplayCache });
-    const token = await fake.logoutToken();
-
-    const response = await clavia.handle(
-      new Request(ROUTE, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ logout_token: token }).toString(),
-      }),
+  it("is refused at start without a replay cache, or with one that is not one", async () => {
+    await expect(setUp({ replayCache: undefined as unknown as ReplayCache })).rejects.toThrow(
+      /replayCache is required/,
     );
-
-    expect(response.status).toBe(501);
-  });
-
-  it("refuses a replay cache that is not one", async () => {
-    await expect(setUp({ replayCache: {} as ReplayCache })).rejects.toThrow(/replayCache/);
+    await expect(setUp({ replayCache: {} as ReplayCache })).rejects.toThrow(/replayCache is required/);
   });
 });

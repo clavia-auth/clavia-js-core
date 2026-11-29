@@ -7,12 +7,18 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `createClavia` requires a `replayCache`, where back-channel logout tokens are remembered so each is
+  accepted once; it refuses to start without one. Pass `replayCache: redisReplayCache(redis)` (from
+  `@clavia-auth/core/redis`, on the Redis the sessions use), or `replayCache: memoryReplayCache({ production })` in
+  development. Back-channel logout is then always served.
+
 ### Added
 
 - Back-channel logout (OpenID Connect Back-Channel Logout 1.0): `POST /auth/backchannel-logout` ends every session
   of the `sid` a logout token names, or of its `sub`, when a session ends at the issuer (an operator, a
-  deactivation, SCIM). The token is checked as §2.6 says, and accepted once. Turned on by the new `replayCache`
-  option; without it the route answers `501`, so nothing changes for an application that does not set it. Register
+  deactivation, SCIM). The token is checked as §2.6 says, and accepted once. Register
   `{appUrl}/auth/backchannel-logout` as the client's back-channel logout URI.
 - `ReplayCache`, the port that remembers each logout token: `memoryReplayCache` (tests, one development process),
   `redisReplayCache` in `@clavia-auth/core/redis`, and `ReplayCacheContract` in `@clavia-auth/core/testing`.

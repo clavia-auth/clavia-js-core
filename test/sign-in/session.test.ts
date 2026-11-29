@@ -4,6 +4,7 @@ import {
   type ClaviaOptions,
   createClavia,
   memoryAttemptStore,
+  memoryReplayCache,
   memorySessionStore,
   type SessionStore,
   SignInRefused,
@@ -45,6 +46,7 @@ async function setUp(options: Partial<ClaviaOptions> = {}, provider: FakeProvide
     sessionKey: KEY,
     sessions,
     attempts: memoryAttemptStore({ production: false, clock: time }),
+    replayCache: memoryReplayCache({ production: false, clock: time }),
     // The token endpoint can be made unreachable, the rest still answering.
     fetch: (input, init) => {
       const url = new Request(input, init).url;

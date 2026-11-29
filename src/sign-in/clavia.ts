@@ -40,7 +40,7 @@ export interface Clavia {
    *   `POST`. There is no `GET` sign-out: an image tag on any site could fire one.
    * - `POST {base}/backchannel-logout`, from the issuer (OpenID Connect Back-Channel Logout 1.0): the logout token
    *   checked as its §2.6 says, each accepted once, then every session of its `sid` (or of its `sub`) ended;
-   *   `400` for a token refused. It needs the `replayCache` option, and answers `501` without it. Register
+   *   `400` for a token refused. Each token is remembered in the `replayCache` it is given. Register
    *   `{appUrl}{base}/backchannel-logout` as the client's back-channel logout URI.
    * - `GET {base}/sign-in?acr_values=…&max_age=…` asks for a step-up (RFC 9470): `acr_values` is kept only when
    *   every value is one the issuer advertises (`acr_values_supported`), and the new session replaces the one the
@@ -117,7 +117,7 @@ export interface Clavia {
  *
  * @example
  * ```ts
- * import { createClavia, memoryAttemptStore, memorySessionStore } from "@clavia-auth/core";
+ * import { createClavia, memoryAttemptStore, memoryReplayCache, memorySessionStore } from "@clavia-auth/core";
  *
  * const production = process.env.NODE_ENV === "production";
  * const clavia = createClavia({
@@ -128,6 +128,7 @@ export interface Clavia {
  *   sessionKey: process.env.CLAVIA_SESSION_KEY!,
  *   sessions: memorySessionStore({ production }),
  *   attempts: memoryAttemptStore({ production }),
+ *   replayCache: memoryReplayCache({ production }),
  * });
  *
  * // any server speaking the Fetch API: Bun, Deno, Hono, a Next.js route handler
@@ -142,7 +143,7 @@ export function createClavia(options: ClaviaOptions): Clavia {
   let keys: Promise<SessionKeys> | null = null;
   const sessionKeys = () => (keys ??= SessionKeys.from(config.sessionKeys));
   const sessions = new Sessions(config, provider, sessionKeys, cookies.session);
-  const logoutTokens = config.replayCache === null ? null : new LogoutTokens(config, provider, config.replayCache);
+  const logoutTokens = new LogoutTokens(config, provider, config.replayCache);
 
   const failed = async (error: SignInRefused, request: Request, headers: Headers): Promise<Response> => {
     const page =
@@ -302,12 +303,7 @@ export function createClavia(options: ClaviaOptions): Clavia {
         return signOut(request, { config, provider, cookies, sessionKeys });
       }
       if (route === "backchannel-logout") {
-        return logoutTokens === null
-          ? new Response("Back-channel logout is off: createClavia has no replayCache.", {
-              status: 501,
-              headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
-            })
-          : backChannelLogout(request, config, logoutTokens);
+        return backChannelLogout(request, config, logoutTokens);
       }
 
       return route === "sign-in" ? signIn(request, url) : callback(request, url);
