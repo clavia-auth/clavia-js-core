@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- `expireAccessToken` in `@clavia-auth/core/testing`, for tests only: makes a session's access token due, so the
+  next `accessToken()` refreshes it against the real issuer, which a test cannot ask for shorter-lived tokens. It
+  opens the session with the session key, moves the token's expiry into the past, and changes nothing else.
+
 ## [0.3.0] - 2026-11-29
 
 Sessions ended at Clavia end in the application too; an API asking for a stronger sign-in sends the person
