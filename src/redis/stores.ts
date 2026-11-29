@@ -4,7 +4,7 @@
 // script, so it is atomic; that needs a standalone Redis (or Sentinel) 7.0 or later, not a Cluster.
 
 import { toBase64Url, utf8 } from "../encoding.js";
-import type { AttemptStore, HandleDigest, SessionStore } from "../session/ports.js";
+import type { AttemptStore, HandleDigest, ReplayCache, SessionStore } from "../session/ports.js";
 
 /**
  * The one method of a Redis client the stores use, as `ioredis` has it: a command and its arguments. Typed here
@@ -181,6 +181,28 @@ export function redisAttemptStore(redis: RedisClient, options: Pick<RedisStoreOp
     },
     async take(state) {
       return text(await redis.call("GETDEL", attempt(state)));
+    },
+  };
+}
+
+/**
+ * Values seen once, in Redis, under `{prefix}replay:{key}` (`SET NX EX`): a back-channel logout token is accepted
+ * once across every process of the application.
+ *
+ * @example
+ * ```ts
+ * import { Redis } from "ioredis";
+ * import { redisReplayCache } from "@clavia-auth/core/redis";
+ *
+ * const replays = redisReplayCache(new Redis(process.env.REDIS_URL!));
+ * ```
+ */
+export function redisReplayCache(redis: RedisClient, options: Pick<RedisStoreOptions, "prefix"> = {}): ReplayCache {
+  const prefix = options.prefix ?? DEFAULT_PREFIX;
+
+  return {
+    async claim(key, ttl) {
+      return (await redis.call("SET", `${prefix}replay:${key}`, "1", "NX", "EX", seconds(ttl))) === "OK";
     },
   };
 }

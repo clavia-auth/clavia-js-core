@@ -11,9 +11,16 @@
  * const redis = new Redis(process.env.REDIS_URL!);
  * const sessions = redisSessionStore(redis);
  * const attempts = redisAttemptStore(redis);
+ * const replays = redisReplayCache(redis);
  * ```
  *
  * @module
  */
 
-export { type RedisClient, redisAttemptStore, redisSessionStore, type RedisStoreOptions } from "./stores.js";
+export {
+  type RedisClient,
+  redisAttemptStore,
+  redisReplayCache,
+  redisSessionStore,
+  type RedisStoreOptions,
+} from "./stores.js";

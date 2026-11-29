@@ -66,3 +66,22 @@ export interface AttemptStore {
   /** The attempt under `state`, removed as it is read: of callers racing for it, one alone gets it. */
   take(state: string): Promise<Sealed | null>;
 }
+
+/**
+ * Values seen once, for a time: a back-channel logout token's `jti` is claimed here, so the same token is never
+ * accepted twice. `ReplayCacheContract` (`@clavia-auth/core/testing`) is what an implementation must pass.
+ *
+ * @example
+ * ```ts
+ * import { memoryReplayCache } from "@clavia-auth/core";
+ *
+ * const replays: ReplayCache = memoryReplayCache({ production: process.env.NODE_ENV === "production" });
+ * ```
+ */
+export interface ReplayCache {
+  /**
+   * `true` the first time `key` is claimed, `false` while it is remembered: for `ttl` seconds. Of callers racing
+   * for the same key, one alone gets `true`.
+   */
+  claim(key: string, ttl: number): Promise<boolean>;
+}
