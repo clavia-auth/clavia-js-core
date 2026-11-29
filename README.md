@@ -63,7 +63,7 @@ export async function GET(request: Request): Promise<Response> {
 
 - **Tokens.** A JWT access token (RFC 9068) is verified locally: the issuer's key named by `kid`, used only with its own algorithm, `typ` `at+jwt`, `iss` exactly the issuer, `aud` this API, checked before any scope. Any other token (Clavia's are opaque unless the API takes JWTs) goes to introspection (RFC 7662), as the client `introspection` names; an answer is kept only with `cacheFor` (at most 60 s), since keeping it delays a revocation.
 - **DPoP.** A token bound to a key needs `Authorization: DPoP` and a proof for this request (RFC 9449 §7), naming the API's configured `url`, never what the request's `Host` says; each proof is accepted once, through `replayCache`. A bound token sent as `Bearer` is refused.
-- **Requirements.** `scopes` (refused with `403 insufficient_scope`), then `acr` and `maxAge` (refused with `401 insufficient_user_authentication`, RFC 9470, so the client sends the person through a step-up).
+- **Requirements.** `scopes` (refused with `403 insufficient_scope`), then `acr` and `maxAge` (refused with `401 insufficient_user_authentication`, RFC 9470, so the client sends the person through a step-up). A client acting as itself, whose `sub` is its `client_id` (`token.machine`), has no person to step up: `acr` and `maxAge` don't apply to it, and its scopes still do. A token with no `sub` is held to them.
 - **Refusals.** `TokenRefused.response()` is the answer to send: its status, its `WWW-Authenticate` challenge naming the API's metadata, `Cache-Control: no-store`, never the token. `verifier.metadataRoute()` serves that metadata (RFC 9728).
 
 ## What comes next

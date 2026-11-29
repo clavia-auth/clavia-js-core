@@ -68,10 +68,14 @@ export interface VerifyOptions {
   readonly scopes?: readonly string[];
   /**
    * `acr` values one of which the sign-in must have reached (RFC 9470); `401 insufficient_user_authentication`
-   * names them otherwise, and the client sends the person through a step-up.
+   * names them otherwise, and the client sends the person through a step-up. A client acting as itself
+   * ({@link AccessToken.machine}) has no person to step up, and is not held to it.
    */
   readonly acr?: string | readonly string[];
-  /** How recent the sign-in must be, in seconds (`auth_time`, RFC 9470); refused the same way otherwise. */
+  /**
+   * How recent the sign-in must be, in seconds (`auth_time`, RFC 9470); refused the same way otherwise. A client
+   * acting as itself is not held to it either.
+   */
   readonly maxAge?: number;
 }
 
@@ -81,6 +85,12 @@ export interface AccessToken {
   readonly sub: string | null;
   /** The client the token was issued to; `null` when an introspection answer does not say. */
   readonly clientId: string | null;
+  /**
+   * Whether the token is a client acting as itself: its `sub` is its `client_id` (RFC 9068 §2.2), both given. A
+   * route's `acr` and `maxAge` concern a person's sign-in, so they don't apply to it (docs/design/sdks.md §2,
+   * *Step-up and machine tokens*). A token with no `sub` is not one: its absence proves nothing (RFC 7662 §2.2).
+   */
+  readonly machine: boolean;
   readonly scopes: readonly string[];
   /** When the person signed in, in seconds since the epoch (`auth_time`), or `null`. */
   readonly authTime: number | null;
@@ -357,11 +367,13 @@ export function createVerifier(options: VerifierOptions): Verifier {
       if (!scopes.every((scope) => checked.scopes.includes(scope))) {
         throw refuse("insufficient_scope", challengeScheme, { scope: scopes });
       }
+      // A level and a recent sign-in concern a person: a client acting as itself has none to step up.
       const acr = typeof verifyOptions.acr === "string" ? [verifyOptions.acr] : (verifyOptions.acr ?? []);
       const maxAge = verifyOptions.maxAge;
       const tooOld =
         maxAge !== undefined && (checked.authTime === null || checked.authTime + maxAge < clock.now() / 1000);
-      if ((acr.length > 0 && (checked.acr === null || !acr.includes(checked.acr))) || tooOld) {
+      const fallsShort = (acr.length > 0 && (checked.acr === null || !acr.includes(checked.acr))) || tooOld;
+      if (!checked.machine && fallsShort) {
         throw refuse("insufficient_user_authentication", challengeScheme, {
           ...(acr.length > 0 ? { acrValues: acr } : {}),
           ...(maxAge !== undefined ? { maxAge } : {}),
@@ -402,6 +414,8 @@ function proofUrl(configured: URL, request: Request): URL | null {
 function accessToken(claims: Record<string, unknown>, checkedBy: AccessToken["checkedBy"]): AccessToken {
   const clientId = typeof claims.client_id === "string" ? claims.client_id : null;
   const sub = typeof claims.sub === "string" && claims.sub !== "" && claims.sub !== clientId ? claims.sub : null;
+  // On positive evidence only: both given, and equal. A token with no `sub` is held to a route's level.
+  const machine = clientId !== null && clientId !== "" && claims.sub === clientId;
   const cnf = claims.cnf;
   const jkt =
     typeof cnf === "object" && cnf !== null && typeof (cnf as { jkt?: unknown }).jkt === "string"
@@ -411,6 +425,7 @@ function accessToken(claims: Record<string, unknown>, checkedBy: AccessToken["ch
   return {
     sub,
     clientId,
+    machine,
     scopes: typeof claims.scope === "string" ? claims.scope.split(" ").filter((scope) => scope !== "") : [],
     authTime: typeof claims.auth_time === "number" ? claims.auth_time : null,
     acr: typeof claims.acr === "string" ? claims.acr : null,
