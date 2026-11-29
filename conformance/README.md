@@ -1,0 +1,108 @@
+# OpenID Foundation relying-party conformance
+
+The core is run as the relying party against the [OpenID Foundation conformance suite](https://gitlab.com/openid/conformance-suite)
+(release `v5.1.36`, the one clavia's own `conformance/` pins), which plays the issuer. Three plans:
+
+- **Basic RP**: `oidcc-client-basic-certification-test-plan[client_registration=static_client][request_type=plain_http_request]`;
+- **Config RP**: `oidcc-client-config-certification-test-plan`, client secret basic, default response mode;
+- **Back-Channel RP logout**: `oidcc-client-back-channel-logout-rp-basic`, the same variants.
+
+Each module hands the relying party something, a good ID token or a bad one, and checks what it does with it. A
+module that sends something the relying party must refuse passes when the relying party stops there: it waits five
+seconds (`waitTimeoutSeconds`) for a call that must not come.
+
+## How it runs
+
+`conformance/run.sh`, which the nightly workflow runs too:
+
+1. **The suite:** built at its release, then started: `conformance/compose.yaml`, with the suite's server, its
+   database, and a TLS front at `https://suite.clavia.test:18443` using a certificate made for the run.
+2. **The harness:** `conformance/harness.mjs`, on the package as it is published (`dist/`, its public API only),
+   goes through every module of every plan:
+   - **A new Clavia for each module:** a fresh `createClavia` for the issuer the module is
+     (`https://suite.clavia.test:18443/test/a/clavia-js-core/`), as an application would make it, with the
+     in-memory stores.
+   - **What a browser would do:** it starts the sign-in, follows the suite's authorization endpoint (which answers
+     at once, with no page), and hands the callback to the core.
+   - **For the logout plan:** it signs out (RP-initiated logout). The suite then posts its logout token to the
+     relying party's back-channel URI, `https://rp.clavia.test:18444/auth/backchannel-logout`, which the harness
+     serves on this machine.
+3. **The comparison:** every module's outcome is compared with `baseline.json`, module by module and in both
+   directions, as clavia's `compare.py` does. A worse outcome is a regression; a better one means the baseline is
+   stale; any difference exits 1.
+
+Nothing goes in `/etc/hosts`: the harness calls the suite's name on 127.0.0.1. The suite reaches the relying party
+at `rp.clavia.test`, mapped to the Docker host (`host-gateway`). On Linux the harness then listens on every address
+(`CLAVIA_CONFORMANCE_RP_BIND=0.0.0.0`, as CI sets it). It needs Docker, OpenSSL, Node.js 22, Git, and Maven with
+Java 17 (Docker builds the suite with them when Maven is missing).
+
+```bash
+npm ci
+conformance/run.sh                    # exits 1 when an outcome differs from the baseline
+conformance/run.sh --only config      # one plan, by a part of its name, compared with nothing
+conformance/run.sh --write-baseline   # record this run as the baseline
+conformance/down.sh                   # stop the suite
+```
+
+The report is in `conformance/.work/report`: `results.json` (every outcome), `report.md` (the differences),
+`run.log` (what the relying party did in each module), and the suite's HTML export of each plan.
+
+## Results (2026-11-30)
+
+| Plan                   | Modules | Outcome                                 |
+| ---------------------- | ------- | --------------------------------------- |
+| Basic RP               | 14      | 13 passed, 1 skipped                    |
+| Config RP              | 6       | 4 passed, 1 skipped, 1 failed           |
+| Back-Channel RP logout | 8       | 8 failed: clavia-auth/clavia-js-core#49 |
+
+**What the core refuses, and passes for.** These modules hand it an ID token it must refuse, and it does, before
+calling anything else:
+
+- an issuer that doesn't match (`invalid-iss`);
+- no `sub` (`missing-sub`), or an `aud` that isn't the client (`invalid-aud`);
+- no `iat` (`missing-iat`);
+- a bad RS256 signature (`invalid-sig-rs256`);
+- a `nonce` that isn't the one sent (`nonce-invalid`);
+- a userinfo `sub` that differs from the ID token's (`userinfo-invalid-sub`);
+- a discovery document naming another issuer (`discovery-issuer-mismatch`).
+
+The relying party's log in each case is "the relying party refused the sign-in: provider_error".
+
+**Skipped, by the suite's own rule:** `idtoken-sig-none`, in both Basic and Config. The suite hands over an
+unsigned ID token (`alg: none`), the core refuses it, and the suite skips the module: "As clients are not required
+to support unsigned (alg: none) id_tokens this is okay". The core never accepts an unsigned token
+(docs/design/sdks.md §7).
+
+**Failed: `oidcc-client-test-discovery-jwks-uri-keys`.**
+
+- **What the module checks:** that the relying party fetches the keys from the `jwks_uri` discovery names, which it
+  does, at a random path. But the module ends the moment those keys are fetched, and records any later call as a
+  failure ("Illegal test state change: FINISHED -> RUNNING").
+- **Why the core makes a later call:** it fetches the keys while it checks the ID token, then asks userinfo for the
+  person, as every sign-in does (docs/design/sdks.md §2, _Who the person is_). So the userinfo call lands after the
+  module's end.
+- **What it would take:** only a relying party that skips userinfo, or fetches the keys before any sign-in, passes
+  this module. Neither is how the core signs a person in.
+
+**Failed: all of Back-Channel RP logout,** with the suite's "Read timed out" on its POST of the logout token.
+
+- **What happens:** while it checks the token, the core calls the issuer. It reads discovery again, because the
+  suite sends it with `max-age=0`, and it fetches the keys into the logout-token key set. But the suite sends the
+  logout token synchronously, and answers nothing else for that test until the relying party has answered it: each
+  waits for the other until the suite gives up.
+- **Clavia isn't affected:** it sends logout tokens from its scheduler, so this never deadlocks there.
+- **The fix:** checking a logout token should need no call to the issuer once its keys are known.
+  clavia-auth/clavia-js-core#49 is that change, and these eight modules move with it.
+
+**Key rotation.** Both `signing-key-rotation` modules pass. For the second one, the harness signs in again just
+over a minute after the first sign-in: the core fetches the issuer's keys again on an unknown `kid`, at most once a
+minute, and a real rotation is never sub-minute.
+
+## Nightly, against the baseline
+
+`.github/workflows/conformance.yml` runs the three plans every night, on manual dispatch, and on a pull request that
+touches `conformance/` or the workflow. A scheduled or dispatched run that differs from the baseline opens one issue
+labelled `conformance`, or comments on the one already open. The run's `conformance` artifact holds the report.
+
+A module that now does better means the baseline is stale: update it in the change that improved it
+(`conformance/run.sh --write-baseline`), and update this page's results.

@@ -1,0 +1,43 @@
+# The OpenID Foundation conformance suite, as the issuer the relying-party plans test the core against
+# (conformance/README.md). conformance/run.sh starts it; nothing of Clavia runs here: the suite is the OP.
+#
+# The suite answers at https://suite.clavia.test:${CLAVIA_CONFORMANCE_PORT}, a TLS front with the run's own
+# certificate, published on 127.0.0.1 alone. It calls the relying party back (a back-channel logout token) at
+# https://rp.clavia.test:${CLAVIA_CONFORMANCE_RP_PORT}, which is this machine: the harness listens there.
+name: clavia-js-core-conformance
+
+services:
+  oidf-mongo:
+    image: mongo:6.0.13
+
+  # The suite's server, the jar run.sh built at the release conformance/README.md names.
+  oidf-server:
+    image: eclipse-temurin:17
+    command:
+      - java
+      - -jar
+      - /server/fapi-test-suite.jar
+      - --fintechlabs.base_url=https://suite.clavia.test:${CLAVIA_CONFORMANCE_PORT:-18443}
+      - --fintechlabs.devmode=true
+      - --spring.data.mongodb.uri=mongodb://oidf-mongo:27017/test_suite
+    volumes:
+      - ./.work/suite/target:/server:ro
+    extra_hosts:
+      # The relying party under test, on this machine (host-gateway: the Docker host, on Linux and on Docker
+      # Desktop alike).
+      - "rp.clavia.test:host-gateway"
+    depends_on: [oidf-mongo]
+
+  oidf-front:
+    image: caddy:2-alpine
+    ports:
+      - "127.0.0.1:${CLAVIA_CONFORMANCE_PORT:-18443}:${CLAVIA_CONFORMANCE_PORT:-18443}"
+    volumes:
+      - ./.work/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./.work/certs:/certs:ro
+    depends_on: [oidf-server]
+    networks:
+      default:
+        aliases:
+          # The suite's own name, for a call it makes to itself.
+          - suite.clavia.test

@@ -3,7 +3,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 export default defineConfig([
-  globalIgnores(["dist/", "coverage/", "src/management/generated/"]),
+  globalIgnores(["dist/", "coverage/", "conformance/.work/", "src/management/generated/"]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   {
@@ -22,6 +22,21 @@ export default defineConfig([
     // The scripts run on Node.js.
     languageOptions: { globals: { console: "readonly", fetch: "readonly", process: "readonly", URL: "readonly" } },
     rules: { "no-console": "off" },
+  },
+  {
+    // The conformance harness runs on Node.js 22, with the Fetch API and Node's own globals. It logs what the
+    // relying party did in each module, never a token.
+    files: ["conformance/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        Buffer: "readonly",
+        Headers: "readonly",
+        Request: "readonly",
+        Response: "readonly",
+        URLSearchParams: "readonly",
+        setTimeout: "readonly",
+      },
+    },
   },
   {
     // The example is an application: it says it listens, and logs a failed request by its kind alone.
