@@ -1,4 +1,4 @@
-import type { AttemptStore, SessionStore } from "../session/ports.js";
+import type { AttemptStore, ReplayCache, SessionStore } from "../session/ports.js";
 
 /**
  * A store under test, with a way to let time pass: an in-memory store moves its clock, a real one (Redis) waits.
@@ -220,6 +220,55 @@ export const AttemptStoreContract: readonly ContractCase<AttemptStore>[] = [
       await elapse(2);
 
       equal(await store.take(state), null, "take() past the TTL");
+    },
+  },
+];
+
+/**
+ * What every {@link ReplayCache} must do, as cases any test runner can run. The TTL case lets 2 seconds pass.
+ *
+ * @example
+ * ```ts
+ * for (const contract of ReplayCacheContract) {
+ *   it(contract.name, () => contract.run({ store: new MyReplayCache(), elapse: (s) => sleep(s * 1000) }));
+ * }
+ * ```
+ */
+export const ReplayCacheContract: readonly ContractCase<ReplayCache>[] = [
+  {
+    name: "claims a value once",
+    async run({ store }) {
+      const key = unique("jti");
+
+      equal(await store.claim(key, 60), true, "the first claim()");
+      equal(await store.claim(key, 60), false, "a second claim()");
+    },
+  },
+  {
+    name: "keeps values apart",
+    async run({ store }) {
+      equal(await store.claim(unique("jti"), 60), true, "claim() of one value");
+      equal(await store.claim(unique("jti"), 60), true, "claim() of another");
+    },
+  },
+  {
+    name: "gives a value to one of the callers racing for it",
+    async run({ store }) {
+      const key = unique("jti");
+
+      const claimed = await Promise.all(Array.from({ length: 5 }, () => store.claim(key, 60)));
+
+      equal(claimed.filter(Boolean).length, 1, "callers that claimed the value");
+    },
+  },
+  {
+    name: "forgets a value past its TTL",
+    async run({ store, elapse }) {
+      const key = unique("jti");
+      await store.claim(key, 1);
+      await elapse(2);
+
+      equal(await store.claim(key, 60), true, "claim() past the TTL");
     },
   },
 ];

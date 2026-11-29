@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { memoryAttemptStore, memorySessionStore } from "../../src/index.js";
-import { AttemptStoreContract, SessionStoreContract } from "../../src/testing/index.js";
+import { memoryAttemptStore, memoryReplayCache, memorySessionStore } from "../../src/index.js";
+import { AttemptStoreContract, ReplayCacheContract, SessionStoreContract } from "../../src/testing/index.js";
 import { clock } from "../support/fake-clavia.js";
 
 function subject<Store>(make: (options: { production: false; clock: ReturnType<typeof clock> }) => Store) {
@@ -54,6 +54,16 @@ describe("memoryAttemptStore", () => {
 
   it("is refused in production", () => {
     expect(() => memoryAttemptStore({ production: true })).toThrow(/refused in production/);
+  });
+});
+
+describe("memoryReplayCache", () => {
+  for (const contract of ReplayCacheContract) {
+    it(contract.name, () => contract.run(subject(memoryReplayCache)));
+  }
+
+  it("is refused in production", () => {
+    expect(() => memoryReplayCache({ production: true })).toThrow(/refused in production/);
   });
 });
 

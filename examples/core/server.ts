@@ -5,9 +5,10 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 
-import { createClavia } from "@clavia-auth/core";
-import { redisAttemptStore, redisSessionStore } from "@clavia-auth/core/redis";
+import { createClavia, stepUpRequired } from "@clavia-auth/core";
+import { redisAttemptStore, redisReplayCache, redisSessionStore } from "@clavia-auth/core/redis";
 import { Redis } from "ioredis";
 
 const env = (name: string): string => {
@@ -19,8 +20,20 @@ const env = (name: string): string => {
   return value;
 };
 
+/** An optional setting, or `undefined`. */
+const optional = (name: string): string | undefined => {
+  const value = process.env[name];
+
+  return value === undefined || value === "" ? undefined : value;
+};
+
 const appUrl = new URL(env("CLAVIA_APP_URL"));
 const redis = new Redis(env("REDIS_URL"));
+const stackFetch = await issuerFetch();
+const audience = optional("CLAVIA_AUDIENCE");
+const scopes = optional("CLAVIA_SCOPES")?.split(" ");
+/** An API the /api page calls with the session's access token, if any: `CLAVIA_EXAMPLE_API`. */
+const api = optional("CLAVIA_EXAMPLE_API");
 
 const clavia = createClavia({
   issuer: env("CLAVIA_ISSUER"),
@@ -28,9 +41,13 @@ const clavia = createClavia({
   clientSecret: env("CLAVIA_CLIENT_SECRET"),
   appUrl,
   sessionKey: env("CLAVIA_SESSION_KEY").split(","),
+  ...(audience === undefined ? {} : { audience }),
+  ...(scopes === undefined ? {} : { scopes }),
   sessions: redisSessionStore(redis),
   attempts: redisAttemptStore(redis),
-  fetch: await issuerFetch(),
+  // Back-channel logout: each logout token accepted once, across every process.
+  replayCache: redisReplayCache(redis),
+  fetch: stackFetch,
 });
 
 /** The application's own pages; everything under /auth/ is Clavia's. */
@@ -61,6 +78,21 @@ async function route(request: Request): Promise<Response> {
         : { signedIn: true, fingerprint: createHash("sha256").update(token).digest("hex").slice(0, 16) };
 
     return Response.json(body, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (url.pathname === "/api" && request.method === "GET" && api !== undefined) {
+    // An API call on the server, with the session's token. An API that asks for a stronger sign-in (RFC 9470)
+    // sends the person to sign in again at that level, and back here.
+    const token = await clavia.accessToken(request);
+    if (token === null) {
+      return Response.redirect(new URL("/auth/sign-in?return_to=/api", appUrl), 303);
+    }
+    const answer = await (stackFetch ?? fetch)(api, { headers: { Authorization: `Bearer ${token}` } });
+    const stepUp = stepUpRequired(answer);
+    if (stepUp !== null) {
+      return Response.redirect(new URL(stepUp.signInPath("/api"), appUrl), 303);
+    }
+
+    return page(`<p id="api">The API answered ${String(answer.status)}.</p>`);
   }
 
   return new Response("Not found.", { status: 404 });
@@ -151,8 +183,7 @@ async function issuerFetch(): Promise<typeof fetch | undefined> {
   };
 }
 
-const port = Number(process.env.PORT ?? appUrl.port);
-createServer((incoming, outgoing) => {
+function serve(incoming: IncomingMessage, outgoing: ServerResponse): void {
   toRequest(incoming)
     .then(route)
     .then((response) => send(response, outgoing))
@@ -161,6 +192,27 @@ createServer((incoming, outgoing) => {
       console.error("request failed:", error instanceof Error ? error.name : "unknown");
       outgoing.writeHead(500, { "Content-Type": "text/plain" }).end("Something went wrong.");
     });
-}).listen(port, "127.0.0.1", () => {
+}
+
+// The issuer posts logout tokens to the back-channel logout URI over https (Back-Channel Logout §2.2): with
+// CLAVIA_EXAMPLE_BACKCHANNEL_PORT, a TLS certificate and its key, the example answers that route there too, on
+// every interface, so the issuer (in a container, on Clavia's end-to-end stack) reaches it. Only that route.
+const backchannelPort = optional("CLAVIA_EXAMPLE_BACKCHANNEL_PORT");
+if (backchannelPort !== undefined) {
+  createHttpsServer(
+    { cert: readFileSync(env("CLAVIA_EXAMPLE_TLS_CERT")), key: readFileSync(env("CLAVIA_EXAMPLE_TLS_KEY")) },
+    (incoming, outgoing) => {
+      if (incoming.url !== "/auth/backchannel-logout") {
+        outgoing.writeHead(404).end();
+
+        return;
+      }
+      serve(incoming, outgoing);
+    },
+  ).listen(Number(backchannelPort), "0.0.0.0");
+}
+
+const port = Number(process.env.PORT ?? appUrl.port);
+createServer(serve).listen(port, "127.0.0.1", () => {
   console.log(`listening on http://localhost:${String(port)}`);
 });

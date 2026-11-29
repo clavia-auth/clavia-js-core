@@ -1,8 +1,8 @@
 import { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { redisAttemptStore, redisSessionStore, type RedisClient } from "../../src/redis/index.js";
-import { AttemptStoreContract, SessionStoreContract } from "../../src/testing/index.js";
+import { redisAttemptStore, redisReplayCache, redisSessionStore, type RedisClient } from "../../src/redis/index.js";
+import { AttemptStoreContract, ReplayCacheContract, SessionStoreContract } from "../../src/testing/index.js";
 
 // A Redis of its own, never a development one: CI starts a service; locally, see CONTRIBUTING.md.
 const url = process.env.CLAVIA_TEST_REDIS_URL ?? "";
@@ -33,6 +33,19 @@ describe.skipIf(url === "")("the Redis stores", () => {
     const client: RedisClient = one;
 
     expect(typeof client.call).toBe("function");
+  });
+
+  describe("redisReplayCache", () => {
+    for (const contract of ReplayCacheContract) {
+      it(contract.name, () => contract.run({ store: redisReplayCache(one, { prefix }), elapse: sleep }), 10_000);
+    }
+
+    it("is shared by every process: a value one claimed, another cannot", async () => {
+      const key = crypto.randomUUID();
+
+      expect(await redisReplayCache(one, { prefix }).claim(key, 60)).toBe(true);
+      expect(await redisReplayCache(two, { prefix }).claim(key, 60)).toBe(false);
+    });
   });
 
   describe("redisSessionStore", () => {

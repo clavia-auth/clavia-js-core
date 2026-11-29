@@ -4,7 +4,7 @@
  * The Management API client is `@clavia-auth/core/management`. Here: sign-in as a backend for frontend
  * (`createClavia`), the errors, the clock, and the ports sessions and sign-in attempts are kept through, with
  * in-memory stores for tests and development; their contracts and a fake provider are
- * `@clavia-auth/core/testing`. Sessions in use, refresh and sign-out follow (clavia's `docs/design/sdks.md`).
+ * `@clavia-auth/core/testing`. Back-channel logout and step-up (RFC 9470) are part of sign-in.
  *
  * @example
  * ```ts
@@ -21,7 +21,7 @@
 export { type ClaviaError, isClaviaError } from "./errors.js";
 export { type Clock, systemClock } from "./clock.js";
 export { ManagementError } from "./management/error.js";
-export type { AttemptStore, HandleDigest, Sealed, SessionIndex, SessionStore } from "./session/ports.js";
+export type { AttemptStore, HandleDigest, ReplayCache, Sealed, SessionIndex, SessionStore } from "./session/ports.js";
 export {
   type JsonValue,
   MAX_SESSION_DATA_BYTES,
@@ -30,8 +30,14 @@ export {
   type SignInAttempt,
   type TokenSet,
 } from "./session/values.js";
-export { memoryAttemptStore, memorySessionStore, type MemoryStoreOptions } from "./session/memory.js";
+export {
+  memoryAttemptStore,
+  memoryReplayCache,
+  memorySessionStore,
+  type MemoryStoreOptions,
+} from "./session/memory.js";
 export { type Clavia, createClavia, SIGN_IN_ATTEMPT_LIFETIME } from "./sign-in/clavia.js";
 export type { ClaviaOptions, SignInDecision } from "./sign-in/options.js";
 export type { CurrentSession } from "./sign-in/session.js";
 export { isSignInRefused, SignInRefused, type SignInRefusal } from "./sign-in/refused.js";
+export { isStepUpRequired, StepUpRequired, stepUpRequired } from "./sign-in/step-up.js";

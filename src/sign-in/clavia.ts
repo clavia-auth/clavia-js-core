@@ -5,6 +5,8 @@ import { openAttempt, sealAttempt, sealSession, SessionKeys } from "../session/s
 import type { JsonValue, Session, SignInAttempt } from "../session/values.js";
 import { refuseInBrowser } from "../urls.js";
 import { cookieNames, equalInConstantTime, readCookie, setCookie } from "./cookies.js";
+import { backChannelLogout } from "./back-channel-logout.js";
+import { LogoutTokens } from "./logout-token.js";
 import { type ClaviaOptions, settings } from "./options.js";
 import { Provider } from "./provider.js";
 import { SignInRefused } from "./refused.js";
@@ -20,6 +22,7 @@ const ROUTES: Readonly<Record<string, "GET" | "POST">> = {
   "sign-in": "GET",
   callback: "GET",
   "sign-out": "POST",
+  "backchannel-logout": "POST",
 };
 
 /** Clavia for an application signing people in, as a backend for frontend. */
@@ -35,6 +38,13 @@ export interface Clavia {
    *   token back and sends the browser to the issuer to end its session there, then to `signedOutPath`. A request
    *   whose `Origin` is not `appUrl`'s is refused (`403`), and changes nothing; browsers send `Origin` on every
    *   `POST`. There is no `GET` sign-out: an image tag on any site could fire one.
+   * - `POST {base}/backchannel-logout`, from the issuer (OpenID Connect Back-Channel Logout 1.0): the logout token
+   *   checked as its §2.6 says, each accepted once, then every session of its `sid` (or of its `sub`) ended;
+   *   `400` for a token refused. Each token is remembered in the `replayCache` it is given. Register
+   *   `{appUrl}{base}/backchannel-logout` as the client's back-channel logout URI.
+   * - `GET {base}/sign-in?acr_values=…&max_age=…` asks for a step-up (RFC 9470): `acr_values` is kept only when
+   *   every value is one the issuer advertises (`acr_values_supported`), and the new session replaces the one the
+   *   browser had. `StepUpRequired.signInPath()` builds the address.
    *
    * Any other request answers `404` (`405` for another method on a route), so an application can mount
    * `handle` on `{base}/*` alone and leave everything else to its own routes.
@@ -107,7 +117,7 @@ export interface Clavia {
  *
  * @example
  * ```ts
- * import { createClavia, memoryAttemptStore, memorySessionStore } from "@clavia-auth/core";
+ * import { createClavia, memoryAttemptStore, memoryReplayCache, memorySessionStore } from "@clavia-auth/core";
  *
  * const production = process.env.NODE_ENV === "production";
  * const clavia = createClavia({
@@ -118,6 +128,7 @@ export interface Clavia {
  *   sessionKey: process.env.CLAVIA_SESSION_KEY!,
  *   sessions: memorySessionStore({ production }),
  *   attempts: memoryAttemptStore({ production }),
+ *   replayCache: memoryReplayCache({ production }),
  * });
  *
  * // any server speaking the Fetch API: Bun, Deno, Hono, a Next.js route handler
@@ -132,6 +143,7 @@ export function createClavia(options: ClaviaOptions): Clavia {
   let keys: Promise<SessionKeys> | null = null;
   const sessionKeys = () => (keys ??= SessionKeys.from(config.sessionKeys));
   const sessions = new Sessions(config, provider, sessionKeys, cookies.session);
+  const logoutTokens = new LogoutTokens(config, provider, config.replayCache);
 
   const failed = async (error: SignInRefused, request: Request, headers: Headers): Promise<Response> => {
     const page =
@@ -157,16 +169,25 @@ export function createClavia(options: ClaviaOptions): Clavia {
         headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
       });
     }
-    const attempt: SignInAttempt = {
-      state: oauth.generateRandomState(),
-      nonce: oauth.generateRandomNonce(),
-      codeVerifier: oauth.generateRandomCodeVerifier(),
-      returnTo,
-      acrValues: null,
-      dpopKey: null,
-    };
+    const maxAge = url.searchParams.get("max_age");
+    if (maxAge !== null && !/^\d{1,9}$/.test(maxAge)) {
+      return new Response("max_age is a number of seconds.", {
+        status: 400,
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+      });
+    }
     let location: URL;
+    let attempt: SignInAttempt;
     try {
+      attempt = {
+        state: oauth.generateRandomState(),
+        nonce: oauth.generateRandomNonce(),
+        codeVerifier: oauth.generateRandomCodeVerifier(),
+        returnTo,
+        acrValues: await advertised(url.searchParams.get("acr_values")),
+        maxAge: maxAge === null ? null : Number(maxAge),
+        dpopKey: null,
+      };
       location = await provider.authorizationUrl(attempt);
       await config.attempts.put(
         await sealAttempt(await sessionKeys(), attempt),
@@ -221,6 +242,11 @@ export function createClavia(options: ClaviaOptions): Clavia {
         sid: session.sid,
         sub: session.person.sub,
       });
+      // A step-up, or a second sign-in: the new session replaces the one this browser had (§5.5).
+      const previous = readCookie(request, cookies.session);
+      if (isHandle(previous)) {
+        await config.sessions.destroy(await handleDigest(previous));
+      }
 
       return redirect(new URL(attempt.returnTo, config.appUrl), [
         clear.get("Set-Cookie") ?? "",
@@ -232,6 +258,17 @@ export function createClavia(options: ClaviaOptions): Clavia {
       }
       throw error;
     }
+  };
+
+  /** `acr_values` asked for, kept only when the issuer advertises every value (design §5.1, step 1). */
+  const advertised = async (asked: string | null): Promise<string | null> => {
+    const values = (asked ?? "").split(" ").filter((value) => value !== "");
+    if (values.length === 0) {
+      return null;
+    }
+    const supported = (await provider.server()).acr_values_supported;
+
+    return Array.isArray(supported) && values.every((value) => supported.includes(value)) ? values.join(" ") : null;
   };
 
   /** The attempt this callback belongs to, taken once: the state must be the browser's own (RFC 9700 §4.7). */
@@ -264,6 +301,9 @@ export function createClavia(options: ClaviaOptions): Clavia {
       }
       if (route === "sign-out") {
         return signOut(request, { config, provider, cookies, sessionKeys });
+      }
+      if (route === "backchannel-logout") {
+        return backChannelLogout(request, config, logoutTokens);
       }
 
       return route === "sign-in" ? signIn(request, url) : callback(request, url);

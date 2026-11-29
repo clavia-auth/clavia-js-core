@@ -17,11 +17,18 @@
  * @module
  */
 
-export { AttemptStoreContract, type ContractCase, SessionStoreContract, type StoreSubject } from "./contracts.js";
+export {
+  AttemptStoreContract,
+  type ContractCase,
+  ReplayCacheContract,
+  SessionStoreContract,
+  type StoreSubject,
+} from "./contracts.js";
 export {
   type FakeProvider,
   fakeProvider,
   type FakeProviderOptions,
   type FakeProviderRequest,
   type IdTokenTampering,
+  type LogoutTokenTampering,
 } from "./fake-provider.js";

@@ -52,6 +52,9 @@ jobs:
       CLAVIA_E2E_IMAGE: ghcr.io/clavia-auth/clavia:${{ matrix.clavia }}
       CLAVIA_E2E_WORK: clavia/test/e2e/.work
       CLAVIA_E2E_REDIS_URL: redis://localhost:6379/15
+      # Merged into the stack by up.sh and down.sh: Clavia's containers reach the example's back-channel logout URI
+      # on this runner as app.clavia.test.
+      CLAVIA_E2E_COMPOSE_OVERRIDE: ${{ github.workspace }}/test/e2e/compose.override.yaml
     steps:
       - uses: actions/checkout@v7
 

@@ -68,6 +68,7 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
+    "jose": "^6.2.18",
     "oauth4webapi": "^3.8.9",
     "openapi-fetch": "^0.17.0"
   },

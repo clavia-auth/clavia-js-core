@@ -7,6 +7,28 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `createClavia` requires a `replayCache`, where back-channel logout tokens are remembered so each is
+  accepted once; it refuses to start without one. Pass `replayCache: redisReplayCache(redis)` (from
+  `@clavia-auth/core/redis`, on the Redis the sessions use), or `replayCache: memoryReplayCache({ production })` in
+  development. Back-channel logout is then always served.
+
+### Added
+
+- Back-channel logout (OpenID Connect Back-Channel Logout 1.0): `POST /auth/backchannel-logout` ends every session
+  of the `sid` a logout token names, or of its `sub`, when a session ends at the issuer (an operator, a
+  deactivation, SCIM). The token is checked as §2.6 says, and accepted once. Register
+  `{appUrl}/auth/backchannel-logout` as the client's back-channel logout URI.
+- `ReplayCache`, the port that remembers each logout token: `memoryReplayCache` (tests, one development process),
+  `redisReplayCache` in `@clavia-auth/core/redis`, and `ReplayCacheContract` in `@clavia-auth/core/testing`.
+- Step-up (RFC 9470): `stepUpRequired(response)` reads an API's `insufficient_user_authentication` challenge as a
+  `StepUpRequired` (in the `ClaviaError` union), whose `signInPath()` sends the person to sign in again at the
+  level the API asks for. `/auth/sign-in` takes `acr_values` (kept only when the issuer advertises every value) and
+  `max_age`, and the new session replaces the one the browser had.
+- `fakeProvider` mints logout tokens, good and bad, advertises `acr_values_supported`, and records the
+  authorization requests it was sent.
+
 ## [0.2.1] - 2026-11-29
 
 One addition, for `@clavia-auth/next`'s proxy. Tested against Clavia 0.6.1 and `edge`; the Management API client is

@@ -1,7 +1,8 @@
 // A fake OpenID Connect provider, answering through the `fetch` port, for the tests of the core and of its
 // adapters: discovery, pushed authorization requests, the authorization endpoint (as a browser would reach it,
-// through `authorize()`), the token endpoint, userinfo, revocation and the JWKS, with an ES256 key it holds. It can be told
-// to answer wrongly, so every check the core makes is tested against an attack. Web standards only.
+// through `authorize()`), the token endpoint, userinfo, revocation and the JWKS, with an ES256 key it holds, and the
+// logout tokens of a back-channel logout. It can be told to answer wrongly, so every check the core makes is tested
+// against an attack. Web standards only.
 
 import { type Clock, systemClock } from "../clock.js";
 import { toBase64Url, utf8 } from "../encoding.js";
@@ -29,6 +30,11 @@ export interface FakeProviderOptions {
   readonly rotateRefreshTokens?: boolean;
   /** The time it issues tokens at; the system clock by default. Give the core's clock. */
   readonly clock?: Clock;
+  /**
+   * What discovery advertises in `acr_values_supported` (RFC 9470 step-up); `["urn:example:acr:mfa"]` by default.
+   * An ID token issued for a request with `acr_values` carries the first of them as its `acr`.
+   */
+  readonly acrValuesSupported?: readonly string[];
 }
 
 /** One answer to tamper with: the next ID token, as issued. */
@@ -40,6 +46,9 @@ export interface IdTokenTampering {
   /** Signed by the provider's key (by default), by a key it never published, or not at all (`alg: none`). */
   readonly signedWith?: "issuer" | "foreign" | "none";
 }
+
+/** The same tampering, for a logout token (Back-Channel Logout 1.0 §2.4): `claims`, `header`, `signedWith`. */
+export type LogoutTokenTampering = IdTokenTampering;
 
 /** A request the fake provider was sent. */
 export interface FakeProviderRequest {
@@ -62,6 +71,14 @@ export interface FakeProvider {
   readonly revoked: readonly string[];
   /** How many refreshes it granted. */
   readonly refreshes: number;
+  /** The parameters of every authorization request the browser brought, pushed ones resolved, in order. */
+  readonly authorizations: readonly URLSearchParams[];
+  /**
+   * A logout token, as the issuer posts to a back-channel logout URI (Back-Channel Logout 1.0 §2.4): signed by the
+   * provider's key, for this client, about the person who signs in and their `sid`, issued now, with a new `jti`.
+   * `tampering` makes it wrong, to test a refusal; giving the same `jti` twice makes a replay.
+   */
+  logoutToken(tampering?: LogoutTokenTampering): Promise<string>;
   /**
    * The browser at the authorization endpoint: given where the sign-in sent it, the callback URL the provider
    * sends it back to, with a code, the `state` and (by default) `iss`. `error` answers with that error instead;
@@ -119,6 +136,8 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   };
   const sid = options.sid === undefined ? "sid_fake" : options.sid;
   const lifetime = options.accessTokenLifetime ?? 300;
+  const acrValuesSupported = options.acrValuesSupported ?? ["urn:example:acr:mfa"];
+  const authorizations: URLSearchParams[] = [];
 
   const signing = await keyPair("fake-key");
   const foreign = await keyPair("fake-key");
@@ -170,6 +189,8 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
       auth_time: now,
       nonce: parameters.get("nonce") ?? undefined,
       ...(sid === null ? {} : { sid }),
+      // A step-up asked for a level: the issuer says which one this sign-in reached.
+      ...(parameters.has("acr_values") ? { acr: (parameters.get("acr_values") ?? "").split(" ")[0] } : {}),
       ...tampering.claims,
     };
     const signedWith = tampering.signedWith ?? "issuer";
@@ -231,6 +252,9 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
             id_token_signing_alg_values_supported: ["ES256"],
             code_challenge_methods_supported: ["S256"],
             token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
+            acr_values_supported: acrValuesSupported,
+            backchannel_logout_supported: true,
+            backchannel_logout_session_supported: true,
             ...extra,
           },
           200,
@@ -333,6 +357,34 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
     get refreshes() {
       return refreshes;
     },
+    authorizations,
+    async logoutToken(tampering = {}) {
+      const now = Math.floor(clock.now() / 1000);
+      const claims: Record<string, unknown> = {
+        iss: issuer,
+        aud: clientId,
+        iat: now,
+        exp: now + 120,
+        jti: random(),
+        sub: person.sub,
+        ...(sid === null ? {} : { sid }),
+        events: { "http://schemas.openid.net/event/backchannel-logout": {} },
+        ...tampering.claims,
+      };
+      const signedWith = tampering.signedWith ?? "issuer";
+      const header: Record<string, unknown> = {
+        alg: signedWith === "none" ? "none" : "ES256",
+        typ: "logout+jwt",
+        kid: signing.kid,
+        ...tampering.header,
+      };
+
+      return jwt(
+        header,
+        claims,
+        signedWith === "none" ? null : signedWith === "foreign" ? foreign.privateKey : signing.privateKey,
+      );
+    },
     next,
     fetch: async (input, init) => {
       const request = new Request(input, init);
@@ -376,6 +428,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
     ) {
       throw new Error("The fake provider refuses the authorization request.");
     }
+    authorizations.push(new URLSearchParams(parameters));
     const callback = new URL(parameters.get("redirect_uri") ?? "");
     callback.searchParams.set("state", authorizeOptions.state ?? parameters.get("state") ?? "");
     if (issParameter || authorizeOptions.iss !== undefined) {

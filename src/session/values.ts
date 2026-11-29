@@ -56,6 +56,8 @@ export interface SignInAttempt {
   readonly returnTo: string;
   /** The `acr_values` asked for (RFC 9470), or `null`. */
   readonly acrValues: string | null;
+  /** The `max_age` asked for, in seconds (OpenID Connect Core §3.1.2.1), or `null`; absent before 0.3. */
+  readonly maxAge?: number | null;
   /** The DPoP key made for this sign-in, when DPoP is on; otherwise `null`. */
   readonly dpopKey: JsonWebKey | null;
 }

@@ -1,5 +1,5 @@
 import { type Clock, systemClock } from "../clock.js";
-import type { AttemptStore, HandleDigest, Sealed, SessionIndex, SessionStore } from "./ports.js";
+import type { AttemptStore, HandleDigest, ReplayCache, Sealed, SessionIndex, SessionStore } from "./ports.js";
 
 /** What the in-memory stores take. */
 export interface MemoryStoreOptions {
@@ -129,6 +129,38 @@ export function memoryAttemptStore(options: MemoryStoreOptions): AttemptStore {
       attempts.delete(state);
 
       return Promise.resolve(entry !== undefined && entry.until > clock.now() ? entry.record : null);
+    },
+  };
+}
+
+/**
+ * Values seen once, kept in this process's memory, for tests and a single development process. Refused in
+ * production: a token replayed to another process would be accepted there.
+ *
+ * @example
+ * ```ts
+ * const replays = memoryReplayCache({ production: process.env.NODE_ENV === "production" });
+ * ```
+ */
+export function memoryReplayCache(options: MemoryStoreOptions): ReplayCache {
+  refuseInProduction(options, "memoryReplayCache");
+  const clock = options.clock ?? systemClock;
+  const seen = new Map<string, number>();
+
+  return {
+    claim(key, ttl) {
+      const now = clock.now();
+      for (const [value, until] of seen) {
+        if (until <= now) {
+          seen.delete(value);
+        }
+      }
+      if (seen.has(key)) {
+        return Promise.resolve(false);
+      }
+      seen.set(key, now + ttl * 1000);
+
+      return Promise.resolve(true);
     },
   };
 }

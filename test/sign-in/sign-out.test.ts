@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { type ClaviaOptions, createClavia, memoryAttemptStore, memorySessionStore } from "../../src/index.js";
+import {
+  type ClaviaOptions,
+  createClavia,
+  memoryAttemptStore,
+  memoryReplayCache,
+  memorySessionStore,
+} from "../../src/index.js";
 import { toBase64Url } from "../../src/encoding.js";
 import { handleDigest } from "../../src/session/handle.js";
 import { fakeProvider, type FakeProviderOptions } from "../../src/testing/index.js";
@@ -22,6 +28,7 @@ async function setUp(options: Partial<ClaviaOptions> = {}, provider: FakeProvide
     sessionKey: KEY,
     sessions,
     attempts: memoryAttemptStore({ production: false, clock: time }),
+    replayCache: memoryReplayCache({ production: false, clock: time }),
     fetch: (input, init) => fetcher(input, init),
     clock: time,
     ...options,

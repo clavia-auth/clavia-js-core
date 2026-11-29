@@ -1,13 +1,17 @@
 # Signing in on the core alone
 
 An application that signs people in with Clavia on `@clavia-auth/core` alone: no framework, Node.js's own HTTP
-server, sessions in Redis. It is what the end-to-end tests drive (`test/e2e/sign-in.test.ts`), and a starting
-point for an application with no framework package.
+server, sessions in Redis. It is what the end-to-end tests drive (`test/e2e/`), and a starting point for an
+application with no framework package.
 
 - `/` says who is signed in, from `clavia.session()`, with a sign-in link or a sign-out form.
 - `/token` takes the session's access token with `clavia.accessToken()`, refreshed first when it is due, and
   shows a fingerprint of it, never the token: the token stays on the server.
-- Everything under `/auth/` is `clavia.handle()`: sign-in, the callback, sign-out.
+- `/api`, with `CLAVIA_EXAMPLE_API` set, calls that API with the session's access token on the server. An API that
+  asks for a stronger sign-in (RFC 9470) sends the person to sign in again at that level (`stepUpRequired`), and
+  back to `/api`.
+- Everything under `/auth/` is `clavia.handle()`: sign-in, the callback, sign-out, and back-channel logout, each
+  logout token accepted once through the Redis replay cache.
 
 ## Run it
 
@@ -30,17 +34,26 @@ node examples/core/server.ts
 
 Then open <http://localhost:3000>.
 
-| Variable                    | What                                                                                |
-| --------------------------- | ----------------------------------------------------------------------------------- |
-| `CLAVIA_ISSUER`             | The issuer: every endpoint comes from its discovery document                        |
-| `CLAVIA_CLIENT_ID`          | The client's id                                                                     |
-| `CLAVIA_CLIENT_SECRET`      | The client's secret                                                                 |
-| `CLAVIA_APP_URL`            | The application's origin; plain http only on `localhost`                            |
-| `CLAVIA_SESSION_KEY`        | 32 bytes, base64url; a comma-separated list rotates them (the first seals)          |
-| `REDIS_URL`                 | Where sessions and sign-in attempts are kept, shared by every process               |
-| `PORT`                      | The port to listen on; `CLAVIA_APP_URL`'s by default                                |
-| `CLAVIA_EXAMPLE_CONNECT_TO` | Test only: `address:port` where the issuer's names are reached (Clavia's e2e stack) |
-| `CLAVIA_EXAMPLE_CA`         | Test only: the CA trusted for those names                                           |
+Back-channel logout needs the issuer to reach the application over https: register
+`https://<a name the issuer resolves to this machine>:<port>/auth/backchannel-logout` as the client's back-channel
+logout URI, and set `CLAVIA_EXAMPLE_BACKCHANNEL_PORT` with a certificate for that name.
+
+| Variable                                            | What                                                                                |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `CLAVIA_ISSUER`                                     | The issuer: every endpoint comes from its discovery document                        |
+| `CLAVIA_CLIENT_ID`                                  | The client's id                                                                     |
+| `CLAVIA_CLIENT_SECRET`                              | The client's secret                                                                 |
+| `CLAVIA_APP_URL`                                    | The application's origin; plain http only on `localhost`                            |
+| `CLAVIA_SESSION_KEY`                                | 32 bytes, base64url; a comma-separated list rotates them (the first seals)          |
+| `REDIS_URL`                                         | Where sessions and sign-in attempts are kept, shared by every process               |
+| `PORT`                                              | The port to listen on; `CLAVIA_APP_URL`'s by default                                |
+| `CLAVIA_AUDIENCE`                                   | The one API the session's access token is for, if any                               |
+| `CLAVIA_SCOPES`                                     | What to ask for, space-separated; `openid profile email` by default                 |
+| `CLAVIA_EXAMPLE_API`                                | An API `/api` calls with the session's access token                                 |
+| `CLAVIA_EXAMPLE_BACKCHANNEL_PORT`                   | Also serve `/auth/backchannel-logout` over https on this port, every interface      |
+| `CLAVIA_EXAMPLE_TLS_CERT`, `CLAVIA_EXAMPLE_TLS_KEY` | The certificate and key of that https port                                          |
+| `CLAVIA_EXAMPLE_CONNECT_TO`                         | Test only: `address:port` where the issuer's names are reached (Clavia's e2e stack) |
+| `CLAVIA_EXAMPLE_CA`                                 | Test only: the CA trusted for those names                                           |
 
 The core reads no environment: this application does, and passes every option to `createClavia`, as an adapter
 (`@clavia-auth/next`, `@clavia-auth/effect`) will.

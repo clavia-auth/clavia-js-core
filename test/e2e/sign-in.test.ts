@@ -3,10 +3,8 @@
 // docs/design/sdks.md §7, §8, §9 slice 2). Nothing here is faked. Needs `npm run build` (the example imports the
 // package as an application does), Playwright's Chromium, and a Redis at CLAVIA_E2E_REDIS_URL.
 
-import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 
 import { Redis } from "ioredis";
 import type { BrowserContext, Page } from "playwright";
@@ -17,14 +15,10 @@ import { redisSessionStore } from "../../src/redis/index.js";
 import { handleDigest } from "../../src/session/handle.js";
 import { openSession, sealSession, SessionKeys } from "../../src/session/sealing.js";
 import { launchBrowser, type StackBrowser } from "./support/browser.js";
+import { type Example, freePort, startExample } from "./support/example.js";
 import { address, caPath, DOMAIN, httpsPort, ISSUER, management } from "./support/stack.js";
 
 const redisUrl = process.env.CLAVIA_E2E_REDIS_URL;
-
-interface Example {
-  readonly url: string;
-  readonly process: ChildProcess;
-}
 
 interface Token {
   readonly signedIn: boolean;
@@ -193,45 +187,3 @@ describe.skipIf(redisUrl === undefined || redisUrl === "")("sign-in on the core 
     await store.save(key, await sealSession(keys, key, expired), 3600);
   }
 });
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as AddressInfo;
-      server.close(() => {
-        resolve(port);
-      });
-    });
-  });
-}
-
-/** The example, as its own process: `node examples/core/server.ts`, ready once it says it listens. */
-function startExample(env: Record<string, string>, port: number, url: string): Promise<Example> {
-  const child = spawn(process.execPath, ["examples/core/server.ts"], {
-    env: { ...process.env, ...env, PORT: String(port) },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(new Error(`The example did not start:\n${output}`));
-    }, 20_000);
-    const read = (chunk: Buffer) => {
-      output += chunk.toString();
-      if (output.includes("listening on")) {
-        clearTimeout(timer);
-        resolve({ url, process: child });
-      }
-    };
-    child.stdout.on("data", read);
-    child.stderr.on("data", read);
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`The example exited (${String(code)}):\n${output}`));
-    });
-  });
-}
