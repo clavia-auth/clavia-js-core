@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+One addition, for tests: a helper that makes a session's access token due. Tested against Clavia 0.6.1 and
+`edge`, where the core's own end-to-end tests now use it. Nothing else changed; the Management API client is still
+generated from Clavia 0.6.1.
+
 ### Added
 
 - `expireAccessToken` in `@clavia-auth/core/testing`, for tests only: makes a session's access token due, so the
@@ -140,7 +146,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.1.0...v0.2.0
