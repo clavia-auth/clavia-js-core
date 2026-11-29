@@ -10,6 +10,9 @@ and against `edge` (`.github/workflows/e2e.yml`).
 - `sign-in.test.ts`: the example application of `examples/core`, run as its own processes, driven by Chromium
   through Clavia's own pages. It signs in, refreshes an access token past its lifetime, makes one refresh for
   twenty calls at once across two processes (and the session survives), and signs out at Clavia.
+- `dpop.test.ts`: the same example with `CLAVIA_DPOP=1`, for a client registered with `dpop_bound_access_tokens`
+  (Clavia refuses its token requests without a proof). It signs in, calls userinfo through `clavia.fetch()` with
+  the bound token, refreshes with a proof by the same key, and checks Clavia refuses the token as `Bearer`.
 
 ## On your machine
 

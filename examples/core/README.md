@@ -7,9 +7,9 @@ application with no framework package.
 - `/` says who is signed in, from `clavia.session()`, with a sign-in link or a sign-out form.
 - `/token` takes the session's access token with `clavia.accessToken()`, refreshed first when it is due, and
   shows a fingerprint of it, never the token: the token stays on the server.
-- `/api`, with `CLAVIA_EXAMPLE_API` set, calls that API with the session's access token on the server. An API that
-  asks for a stronger sign-in (RFC 9470) sends the person to sign in again at that level (`stepUpRequired`), and
-  back to `/api`.
+- `/api`, with `CLAVIA_EXAMPLE_API` set, calls that API on the server with `clavia.fetch()`: the session's access
+  token as `Bearer`, or as `DPoP` with a proof when `CLAVIA_DPOP=1`. An API that asks for a stronger sign-in
+  (RFC 9470) sends the person to sign in again at that level (`StepUpRequired`), and back to `/api`.
 - Everything under `/auth/` is `clavia.handle()`: sign-in, the callback, sign-out, and back-channel logout, each
   logout token accepted once through the Redis replay cache.
 
@@ -50,6 +50,7 @@ logout URI, and set `CLAVIA_EXAMPLE_BACKCHANNEL_PORT` with a certificate for tha
 | `CLAVIA_AUDIENCE`                                   | The one API the session's access token is for, if any                               |
 | `CLAVIA_SCOPES`                                     | What to ask for, space-separated; `openid profile email` by default                 |
 | `CLAVIA_EXAMPLE_API`                                | An API `/api` calls with the session's access token                                 |
+| `CLAVIA_DPOP`                                       | `1` for DPoP: for a client registered with `dpop_bound_access_tokens`               |
 | `CLAVIA_EXAMPLE_BACKCHANNEL_PORT`                   | Also serve `/auth/backchannel-logout` over https on this port, every interface      |
 | `CLAVIA_EXAMPLE_TLS_CERT`, `CLAVIA_EXAMPLE_TLS_KEY` | The certificate and key of that https port                                          |
 | `CLAVIA_EXAMPLE_CONNECT_TO`                         | Test only: `address:port` where the issuer's names are reached (Clavia's e2e stack) |
