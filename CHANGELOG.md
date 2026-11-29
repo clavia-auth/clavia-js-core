@@ -7,6 +7,21 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Fixed
+
+- Checking a back-channel logout token no longer calls the issuer once its keys are known. The issuer comes from
+  the discovery document already read, and the keys from those that checked the ID tokens or that it kept; only a
+  `kid` none of them has fetches the keys, at most once a minute, as before. An issuer that posts the token and
+  waits for the answer before answering anything else (the OpenID Foundation suite does) no longer waits for ever
+  on a call the core made back to it. The keys are no longer fetched again every five minutes for nothing.
+
+### Security
+
+- A back-channel logout token is held to the algorithms an ID token is (Back-Channel Logout §2.6, OpenID Connect
+  Core §3.1.3.7): those discovery advertises in `id_token_signing_alg_values_supported`, or RS256. It was accepted
+  with any key-pair algorithm the issuer's keys allowed, so a token signed with another of the issuer's keys and
+  algorithms passed. Found by the conformance suite's `rpinitlogout-wrong-alg`.
+
 ## [0.5.0] - 2026-11-29
 
 The Management API client can act as the person signed in, with a token the application supplies, besides acting

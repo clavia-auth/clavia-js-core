@@ -160,6 +160,61 @@ describe("back-channel logout", () => {
     expect(keys()).toBe(fetched + 1);
   });
 
+  it("checks a logout token with no call to the issuer once its keys are known, discovery past its max-age too", async () => {
+    const { clavia, fake, signIn, logout, time } = await setUp();
+    const session = await signIn();
+    // Discovery's max-age is long past: checking a logout token reads what the core already holds.
+    time.advance(25 * 60 * 60 * 1000);
+    const calls = fake.requests.length;
+
+    expect((await logout()).status).toBe(200);
+
+    expect(fake.requests.length).toBe(calls);
+    expect(await clavia.session(session())).toBeNull();
+  });
+
+  it("checks a later logout token with no call either, the keys kept between them", async () => {
+    const { fake, signIn, logout } = await setUp();
+    await signIn();
+    expect((await logout()).status).toBe(200);
+    const calls = fake.requests.length;
+
+    expect((await logout()).status).toBe(200);
+
+    expect(fake.requests.length).toBe(calls);
+  });
+
+  it("fetches the keys once for a kid none of the held keys has, then not again within the minute", async () => {
+    const { fake, signIn, logout } = await setUp();
+    await signIn();
+    const keys = () => fake.requests.filter((request) => request.url.pathname === "/.well-known/jwks.json").length;
+    const discovery = () =>
+      fake.requests.filter((request) => request.url.pathname.endsWith("openid-configuration")).length;
+    const [fetched, discovered] = [keys(), discovery()];
+
+    expect((await logout({ header: { kid: "rotated-1" } })).status).toBe(400);
+    expect((await logout({ header: { kid: "rotated-2" } })).status).toBe(400);
+
+    expect(keys()).toBe(fetched + 1);
+    expect(discovery()).toBe(discovered);
+  });
+
+  it("refuses a logout token signed with an algorithm an ID token may not be, though by the issuer's key", async () => {
+    const { fake, logout } = await setUp();
+    // The issuer signs with ES256, but advertises RS256 alone for ID tokens: a logout token is held to the same.
+    fake.next.discovery = { id_token_signing_alg_values_supported: ["RS256"] };
+
+    expect((await logout()).status).toBe(400);
+  });
+
+  it("still fetches the keys when a logout token is the first thing it checks", async () => {
+    const { fake, logout } = await setUp();
+
+    expect((await logout()).status).toBe(200);
+
+    expect(fake.requests.some((request) => request.url.pathname === "/.well-known/jwks.json")).toBe(true);
+  });
+
   it.each([
     ["a GET", () => new Request(ROUTE)],
     [

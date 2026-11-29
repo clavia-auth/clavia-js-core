@@ -62,6 +62,19 @@ export class Provider {
     return this.#pending;
   }
 
+  /**
+   * The discovery document last read, even past its `max-age`, or `null` before the first: what checking a
+   * back-channel logout token reads, so it never waits on the issuer for what it already knows.
+   */
+  knownServer(): oauth.AuthorizationServer | null {
+    return this.#server?.metadata ?? null;
+  }
+
+  /** The issuer's keys as last fetched to check an ID token, or `null` before the first. */
+  knownKeys(): oauth.JWKS | null {
+    return "jwks" in this.#jwks ? this.#jwks.jwks : null;
+  }
+
   /** Where to send the browser for `attempt`: the authorization endpoint, with a pushed request when offered. */
   async authorizationUrl(attempt: SignInAttempt): Promise<URL> {
     const server = await this.server();
