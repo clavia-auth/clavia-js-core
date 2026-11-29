@@ -57,6 +57,31 @@ export interface IdTokenTampering {
 /** The same tampering, for a logout token (Back-Channel Logout 1.0 §2.4): `claims`, `header`, `signedWith`. */
 export type LogoutTokenTampering = IdTokenTampering;
 
+/** An access token for an API, as the issuer would give a client (`apiToken()`). */
+export interface ApiTokenOptions {
+  /** A JWT access token (RFC 9068, `typ: at+jwt`, by default), or an opaque one the API introspects (RFC 7662). */
+  readonly format?: "jwt" | "opaque";
+  /** The API it is for (`aud`): `https://api.example.test` by default. */
+  readonly audience?: string;
+  /** The scopes it carries, space-separated: none by default. */
+  readonly scope?: string;
+  /** Who it acts for: the person who signs in by default; the client's id for a client acting as itself. */
+  readonly sub?: string;
+  /** The thumbprint of the DPoP key it is bound to (`cnf.jkt`, RFC 9449 §6), or none (a bearer token). */
+  readonly jkt?: string;
+  /** For an opaque token: what introspection says of it; `true` by default. */
+  readonly active?: boolean;
+  /** Claims replacing or adding to the ones issued (`acr`, `auth_time`, `exp`…); `undefined` removes one. */
+  readonly claims?: Readonly<Record<string, unknown>>;
+  /** For a JWT: header members replacing or adding to the ones issued (`typ`, `alg`, `kid`…). */
+  readonly header?: Readonly<Record<string, unknown>>;
+  /**
+   * For a JWT: signed by the provider's key (by default), by a key it never published, not at all (`alg: none`),
+   * or with HMAC under its public key as the secret (`hmac`, the classic algorithm confusion).
+   */
+  readonly signedWith?: "issuer" | "foreign" | "none" | "hmac";
+}
+
 /** A request the fake provider was sent. */
 export interface FakeProviderRequest {
   readonly method: string;
@@ -86,6 +111,14 @@ export interface FakeProvider {
    * `tampering` makes it wrong, to test a refusal; giving the same `jti` twice makes a replay.
    */
   logoutToken(tampering?: LogoutTokenTampering): Promise<string>;
+  /**
+   * An access token for an API, for the tests of `@clavia-auth/core/api`: a JWT signed by the provider's key, or
+   * an opaque one its introspection endpoint answers for (asked as this client, with its secret). `options` makes
+   * it a machine's, bound to a DPoP key, inactive or wrong, to test a refusal.
+   */
+  apiToken(options?: ApiTokenOptions): Promise<string>;
+  /** How many times its introspection endpoint was asked. */
+  readonly introspections: number;
   /**
    * The browser at the authorization endpoint: given where the sign-in sent it, the callback URL the provider
    * sends it back to, with a code, the `state` and (by default) `iss`. `error` answers with that error instead;
@@ -167,6 +200,9 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   const refreshTokens = new Map<string, URLSearchParams>();
   const rotate = options.rotateRefreshTokens ?? true;
   let refreshes = 0;
+  /** Opaque API tokens, with what introspection says of them. */
+  const opaqueTokens = new Map<string, Record<string, unknown>>();
+  let introspections = 0;
   const next: FakeProvider["next"] = {};
 
   const endpoint = (path: string) => `${issuer}${path}`;
@@ -302,6 +338,8 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
             jwks_uri: endpoint("/.well-known/jwks.json"),
             end_session_endpoint: endpoint("/logout"),
             revocation_endpoint: endpoint("/oauth2/revoke"),
+            introspection_endpoint: endpoint("/oauth2/introspect"),
+            introspection_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
             ...(par ? { pushed_authorization_request_endpoint: endpoint("/oauth2/par") } : {}),
             authorization_response_iss_parameter_supported: issParameter,
             response_types_supported: ["code"],
@@ -408,8 +446,24 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         revoked.push(request.form.get("token") ?? "");
         // A revoked refresh token refreshes nothing more.
         refreshTokens.delete(request.form.get("token") ?? "");
+        // A revoked API token is inactive from now on.
+        opaqueTokens.delete(request.form.get("token") ?? "");
 
         return new Response(null, { status: 200 });
+      }
+      case "POST /oauth2/introspect": {
+        // RFC 7662 §2.1: only a client with a secret may ask.
+        if (!authenticated(request)) {
+          return oauthError("invalid_client", 401);
+        }
+        introspections += 1;
+        const claims = opaqueTokens.get(request.form.get("token") ?? "");
+        const now = Math.floor(clock.now() / 1000);
+        if (claims === undefined || (typeof claims.exp === "number" && claims.exp < now)) {
+          return json({ active: false });
+        }
+
+        return json(claims);
       }
       case "GET /userinfo": {
         const [scheme = "", token = ""] = (request.headers.get("Authorization") ?? "").split(" ");
@@ -454,6 +508,52 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
     revoked,
     get refreshes() {
       return refreshes;
+    },
+    get introspections() {
+      return introspections;
+    },
+    async apiToken(tokenOptions = {}) {
+      const now = Math.floor(clock.now() / 1000);
+      const claims: Record<string, unknown> = {
+        iss: issuer,
+        sub: tokenOptions.sub ?? person.sub,
+        aud: tokenOptions.audience ?? "https://api.example.test",
+        client_id: clientId,
+        iat: now,
+        exp: now + lifetime,
+        jti: random(),
+        ...(tokenOptions.scope === undefined ? {} : { scope: tokenOptions.scope }),
+        ...(tokenOptions.jkt === undefined ? {} : { cnf: { jkt: tokenOptions.jkt } }),
+        ...tokenOptions.claims,
+      };
+      if (tokenOptions.format === "opaque") {
+        const token = `opaque_${random()}`;
+        if (tokenOptions.active !== false) {
+          opaqueTokens.set(token, {
+            active: true,
+            token_type: tokenOptions.jkt === undefined ? "Bearer" : "DPoP",
+            ...claims,
+          });
+        }
+
+        return token;
+      }
+      const signedWith = tokenOptions.signedWith ?? "issuer";
+      const header: Record<string, unknown> = {
+        alg: signedWith === "none" ? "none" : signedWith === "hmac" ? "HS256" : "ES256",
+        typ: "at+jwt",
+        kid: signing.kid,
+        ...tokenOptions.header,
+      };
+      if (signedWith === "hmac") {
+        return hmacJwt(header, claims, utf8.encode(JSON.stringify(signing.publicJwk)));
+      }
+
+      return jwt(
+        header,
+        claims,
+        signedWith === "none" ? null : signedWith === "foreign" ? foreign.privateKey : signing.privateKey,
+      );
     },
     authorizations,
     async logoutToken(tampering = {}) {
@@ -562,6 +662,18 @@ async function jwt(header: Record<string, unknown>, claims: Record<string, unkno
     return `${input}.`;
   }
   const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(input));
+
+  return `${input}.${toBase64Url(new Uint8Array(signature))}`;
+}
+
+/** A JWT signed with HMAC-SHA256 under `secret`: what an algorithm-confusion attack sends. */
+async function hmacJwt(header: Record<string, unknown>, claims: Record<string, unknown>, secret: Uint8Array) {
+  const encode = (value: unknown) => toBase64Url(utf8.encode(JSON.stringify(value)));
+  const input = `${encode(header)}.${encode(claims)}`;
+  const key = await crypto.subtle.importKey("raw", new Uint8Array(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
+  const signature = await crypto.subtle.sign("HMAC", key, utf8.encode(input));
 
   return `${input}.${toBase64Url(new Uint8Array(signature))}`;
 }
