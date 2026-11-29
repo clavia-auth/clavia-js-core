@@ -24,6 +24,16 @@ export interface CurrentSession {
   readonly data: JsonValue;
 }
 
+/** What an API call needs of a session: its access token, and the DPoP key the token is bound to, if any. */
+export interface Credentials {
+  readonly accessToken: string;
+  readonly dpopKey: JsonWebKey | null;
+}
+
+function credentialsOf(session: Session): Credentials {
+  return { accessToken: session.tokens.accessToken, dpopKey: session.tokens.dpopKey };
+}
+
 interface Found {
   readonly key: HandleDigest;
   readonly session: Session;
@@ -54,12 +64,17 @@ export class Sessions {
   }
 
   async accessToken(request: Request): Promise<string | null> {
+    return (await this.credentials(request))?.accessToken ?? null;
+  }
+
+  /** The session's access token, refreshed first when due, with the DPoP key it is bound to (or `null`). */
+  async credentials(request: Request): Promise<Credentials | null> {
     const found = await this.#find(request);
     if (found === null) {
       return null;
     }
     if (!this.#due(found.session)) {
-      return found.session.tokens.accessToken;
+      return credentialsOf(found.session);
     }
 
     // Under the session's lock, across processes: read again, and refresh only if it is still due, so the
@@ -70,7 +85,7 @@ export class Sessions {
         return null;
       }
       if (!this.#due(current)) {
-        return current.tokens.accessToken;
+        return credentialsOf(current);
       }
       if (current.tokens.refreshToken === null) {
         await this.#config.sessions.destroy(found.key);
@@ -103,7 +118,7 @@ export class Sessions {
       };
       await this.#save(found.key, session);
 
-      return session.tokens.accessToken;
+      return credentialsOf(session);
     });
   }
 

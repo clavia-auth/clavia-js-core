@@ -6,6 +6,7 @@ import type { JsonValue, Session, SignInAttempt } from "../session/values.js";
 import { refuseInBrowser } from "../urls.js";
 import { cookieNames, equalInConstantTime, readCookie, setCookie } from "./cookies.js";
 import { backChannelLogout } from "./back-channel-logout.js";
+import { newDpopKey } from "./dpop.js";
 import { LogoutTokens } from "./logout-token.js";
 import { type ClaviaOptions, settings } from "./options.js";
 import { Provider } from "./provider.js";
@@ -13,6 +14,7 @@ import { SignInRefused } from "./refused.js";
 import { isLocalPath } from "./return-to.js";
 import { type CurrentSession, Sessions } from "./session.js";
 import { signOut } from "./sign-out.js";
+import { stepUpRequired } from "./step-up.js";
 
 /** How long a sign-in may take between the redirect and the callback, in seconds. */
 export const SIGN_IN_ATTEMPT_LIFETIME = 600;
@@ -86,6 +88,36 @@ export interface Clavia {
    * ```
    */
   accessToken(request: Request): Promise<string | null>;
+
+  /**
+   * Calls an API with the session's access token, refreshed first as {@link Clavia.accessToken} does: `request` is
+   * the application's incoming request (its session cookie), `input` and `init` the API call, as `fetch` takes them.
+   *
+   * The token goes as `Bearer`, or, with `dpop: true`, as `DPoP` with a fresh proof made with the session's key
+   * and naming the token (RFC 9449 §7), retried once when the API asks for a nonce. A token bound to a key is never
+   * sent as `Bearer`. No redirect is followed, so the token never travels to another address.
+   *
+   * Resolves with the API's answer, a refusal included, or `null` when there is no session (send the person to sign
+   * in). Throws a `StepUpRequired` when the API asks for a stronger sign-in (RFC 9470 §3), and a `SignInRefused`
+   * when the refresh fails, as `accessToken()` does.
+   *
+   * @example
+   * ```ts
+   * try {
+   *   const answer = await clavia.fetch(request, "https://reports.example.com/api/reports");
+   *   if (answer === null) {
+   *     return Response.redirect(new URL("/auth/sign-in?return_to=/reports", request.url), 303);
+   *   }
+   *   return new Response(await answer.text(), { status: answer.status });
+   * } catch (error) {
+   *   if (isStepUpRequired(error)) {
+   *     return Response.redirect(new URL(error.signInPath("/reports"), request.url), 303);
+   *   }
+   *   throw error;
+   * }
+   * ```
+   */
+  fetch(request: Request, input: string | URL | Request, init?: RequestInit): Promise<Response | null>;
 
   /**
    * Whether `request` carries a session cookie shaped like a handle: a shortcut that reads no store and opens
@@ -186,7 +218,8 @@ export function createClavia(options: ClaviaOptions): Clavia {
         returnTo,
         acrValues: await advertised(url.searchParams.get("acr_values")),
         maxAge: maxAge === null ? null : Number(maxAge),
-        dpopKey: null,
+        // With DPoP, the session's key is made now: the pushed request and the code are bound to it.
+        dpopKey: config.dpop ? await newDpopKey() : null,
       };
       location = await provider.authorizationUrl(attempt);
       await config.attempts.put(
@@ -228,7 +261,8 @@ export function createClavia(options: ClaviaOptions): Clavia {
           refreshToken: redeemed.refreshToken,
           idToken: redeemed.idToken,
           scopes: (redeemed.scope ?? config.scopes.join(" ")).split(" ").filter((scope) => scope !== ""),
-          dpopKey: null,
+          // Sealed with the session: every process that opens it makes its proofs with the same key.
+          dpopKey: attempt.dpopKey,
         },
         createdAt: now,
         expiresAt: now + config.absoluteLifetime * 1000,
@@ -310,6 +344,19 @@ export function createClavia(options: ClaviaOptions): Clavia {
     },
     session: (request) => sessions.session(request),
     accessToken: (request) => sessions.accessToken(request),
+    async fetch(request, input, init) {
+      const credentials = await sessions.credentials(request);
+      if (credentials === null) {
+        return null;
+      }
+      const answer = await provider.callApi(credentials.accessToken, credentials.dpopKey, new Request(input, init));
+      const stepUp = stepUpRequired(answer);
+      if (stepUp !== null) {
+        throw stepUp;
+      }
+
+      return answer;
+    },
     hasSessionCookie: (request) => isHandle(readCookie(request, cookies.session)),
   };
 }

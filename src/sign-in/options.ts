@@ -75,7 +75,14 @@ export interface ClaviaOptions {
    * more: the issuer's words never reach a page.
    */
   readonly signInFailed?: (error: SignInRefused, request: Request) => Response | Promise<Response>;
-  /** The Fetch API to call the issuer with; the global `fetch` by default. */
+  /**
+   * DPoP (RFC 9449): `false` by default. With `true`, every session gets an ES256 key of its own, made at sign-in
+   * and sealed with the session, and every token request, userinfo and `clavia.fetch()` carries a proof made with
+   * it, so the access token is bound to that key: a copy of it is useless without the key. Turn it on for a client
+   * registered with `dpop_bound_access_tokens`, which the issuer refuses without proofs (`invalid_dpop_proof`).
+   */
+  readonly dpop?: boolean;
+  /** The Fetch API to call the issuer with, and `clavia.fetch()` the APIs; the global `fetch` by default. */
   readonly fetch?: typeof fetch;
   /** The time; the system clock by default. */
   readonly clock?: Clock;
@@ -107,6 +114,7 @@ export interface Settings {
   readonly replayCache: ReplayCache;
   readonly onSignedIn: ClaviaOptions["onSignedIn"];
   readonly signInFailed: ClaviaOptions["signInFailed"];
+  readonly dpop: boolean;
   readonly fetch: typeof fetch;
   readonly clock: Clock;
 }
@@ -196,9 +204,18 @@ export function settings(options: ClaviaOptions): Settings {
     replayCache: options.replayCache,
     onSignedIn: options.onSignedIn,
     signInFailed: options.signInFailed,
+    dpop: dpop(options.dpop),
     fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
     clock: options.clock ?? systemClock,
   };
+}
+
+function dpop(value: unknown): boolean {
+  if (value !== undefined && typeof value !== "boolean") {
+    throw new TypeError("dpop is true or false.");
+  }
+
+  return value === true;
 }
 
 function within(value: number, least: number, most: number, name: string): number {
