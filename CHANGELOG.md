@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- `clavia.hasSessionCookie(request)`: whether a request carries a session cookie shaped like a handle, reading no
+  store. A shortcut for a proxy that sends a browser without one to sign in early; `session()` still says
+  whether the session exists.
+
 ## [0.2.0] - 2026-11-29
 
 Sign-in for a backend, on the core alone: an application signs people in with Clavia, keeps their session on

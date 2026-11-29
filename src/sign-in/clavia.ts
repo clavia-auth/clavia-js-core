@@ -1,6 +1,6 @@
 import * as oauth from "oauth4webapi";
 
-import { handleDigest, newHandle } from "../session/handle.js";
+import { handleDigest, isHandle, newHandle } from "../session/handle.js";
 import { openAttempt, sealAttempt, sealSession, SessionKeys } from "../session/sealing.js";
 import type { JsonValue, Session, SignInAttempt } from "../session/values.js";
 import { refuseInBrowser } from "../urls.js";
@@ -76,6 +76,24 @@ export interface Clavia {
    * ```
    */
   accessToken(request: Request): Promise<string | null>;
+
+  /**
+   * Whether `request` carries a session cookie shaped like a handle: a shortcut that reads no store and opens
+   * nothing, for a proxy or a middleware that sends a browser without one to sign in before rendering anything.
+   * `true` does not mean the session exists: {@link Clavia.session} is what says so, and what every page that
+   * needs a person must ask.
+   *
+   * @example
+   * ```ts
+   * // a proxy in front of every page but the public ones
+   * if (!clavia.hasSessionCookie(request)) {
+   *   const signIn = new URL("/auth/sign-in", request.url);
+   *   signIn.searchParams.set("return_to", new URL(request.url).pathname);
+   *   return Response.redirect(signIn, 303);
+   * }
+   * ```
+   */
+  hasSessionCookie(request: Request): boolean;
 }
 
 /**
@@ -252,6 +270,7 @@ export function createClavia(options: ClaviaOptions): Clavia {
     },
     session: (request) => sessions.session(request),
     accessToken: (request) => sessions.accessToken(request),
+    hasSessionCookie: (request) => isHandle(readCookie(request, cookies.session)),
   };
 }
 

@@ -320,3 +320,51 @@ describe("accessToken()", () => {
     expect(setup.fake.refreshes).toBe(0);
   });
 });
+
+describe("hasSessionCookie()", () => {
+  it("is true for a request carrying a session cookie, and reads no store", async () => {
+    const { clavia, signIn, reads } = await setUp();
+    const { request } = await signIn();
+    const before = reads();
+
+    expect(clavia.hasSessionCookie(request())).toBe(true);
+    expect(reads()).toBe(before);
+  });
+
+  it.each([
+    ["no cookie", ""],
+    ["another cookie only", "theme=dark"],
+    ["the attempt cookie only", `__Host-clavia_tx=${"A".repeat(43)}`],
+    ["a value that is no handle", "__Host-clavia_session=not-a-handle"],
+    ["an empty value", "__Host-clavia_session="],
+    ["the development name over https", `clavia_session=${"A".repeat(43)}`],
+  ])("is false for %s", async (_, cookie) => {
+    const { clavia } = await setUp();
+
+    expect(clavia.hasSessionCookie(new Request(`${APP}/reports`, { headers: { Cookie: cookie } }))).toBe(false);
+  });
+
+  it("is true for a cookie shaped like a handle whose session does not exist: session() is what says so", async () => {
+    const { clavia } = await setUp();
+    const request = new Request(`${APP}/reports`, { headers: { Cookie: `__Host-clavia_session=${"A".repeat(43)}` } });
+
+    expect(clavia.hasSessionCookie(request)).toBe(true);
+    await expect(clavia.session(request)).resolves.toBeNull();
+  });
+
+  it("reads the development name over http://localhost", async () => {
+    const { clavia } = await setUp({ appUrl: "http://localhost:3000" });
+    const handle = "A".repeat(43);
+
+    expect(
+      clavia.hasSessionCookie(
+        new Request("http://localhost:3000/reports", { headers: { Cookie: `clavia_session=${handle}` } }),
+      ),
+    ).toBe(true);
+    expect(
+      clavia.hasSessionCookie(
+        new Request("http://localhost:3000/reports", { headers: { Cookie: `__Host-clavia_session=${handle}` } }),
+      ),
+    ).toBe(false);
+  });
+});
