@@ -18,6 +18,7 @@ of clavia at the release under test, here beside this repository:
 
 ```bash
 git clone --branch v0.6.1 --depth 1 https://github.com/clavia-auth/clavia.git
+export CLAVIA_E2E_COMPOSE_OVERRIDE="$PWD/test/e2e/compose.override.yaml"   # read by up.sh and down.sh
 CLAVIA_E2E_IMAGE=ghcr.io/clavia-auth/clavia:0.6.1 clavia/test/e2e/up.sh
 docker run -d --rm --name clavia-js-core-e2e-redis -p 16379:6379 redis:7-alpine
 npm run build && npx playwright install chromium
@@ -25,7 +26,12 @@ CLAVIA_E2E_REDIS_URL=redis://127.0.0.1:16379/15 npm run e2e
 docker stop clavia-js-core-e2e-redis && clavia/test/e2e/down.sh
 ```
 
-The sign-in test needs the package built (the example imports it by its name, as an application does),
+`test/e2e/compose.override.yaml` makes `app.clavia.test` this machine to Clavia's containers (`host-gateway`): the
+back-channel logout test runs the example's back-channel logout URI there, over https with the stack's own
+certificate, and Clavia posts its logout tokens to it. The step-up test sets the Management API's `mfa_policy` to
+`optional`, then `required`, and puts it back; it enrols an authenticator app for a person of its own.
+
+The sign-in tests need the package built (the example imports it by its name, as an application does),
 Playwright's Chromium, and a Redis of its own at `CLAVIA_E2E_REDIS_URL`: without one it is skipped. Never point it
 at a Redis that holds anything worth keeping.
 
