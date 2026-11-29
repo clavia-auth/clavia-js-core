@@ -12,8 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { toBase64Url } from "../../src/encoding.js";
 import { redisSessionStore } from "../../src/redis/index.js";
-import { handleDigest } from "../../src/session/handle.js";
-import { openSession, sealSession, SessionKeys } from "../../src/session/sealing.js";
+import { expireAccessToken as expireSessionAccessToken } from "../../src/testing/index.js";
 import { launchBrowser, type StackBrowser } from "./support/browser.js";
 import { type Example, freePort, startExample } from "./support/example.js";
 import { address, caPath, DOMAIN, httpsPort, ISSUER, management } from "./support/stack.js";
@@ -171,19 +170,10 @@ describe.skipIf(redisUrl === undefined || redisUrl === "")("sign-in on the core 
   }
 
   /**
-   * Makes the session's access token expire now, as if its lifetime had passed: the test holds the session key,
-   * so it opens the record in Redis, moves the expiry, and seals it back. Clavia's token is untouched.
+   * Makes the session's access token expire now, as if its lifetime had passed: the test holds the session key.
+   * Clavia's token is untouched.
    */
   async function expireAccessToken(): Promise<void> {
-    const keys = await SessionKeys.from(sessionKey);
-    const key = await handleDigest(handle);
-    const store = redisSessionStore(redis);
-    const sealed = await store.read(key);
-    const session = sealed === null ? null : await openSession(keys, key, sealed);
-    if (session === null) {
-      throw new Error("No session to expire.");
-    }
-    const expired = { ...session, tokens: { ...session.tokens, accessTokenExpiresAt: Date.now() - 1000 } };
-    await store.save(key, await sealSession(keys, key, expired), 3600);
+    await expireSessionAccessToken({ sessions: redisSessionStore(redis), sessionKey, handle });
   }
 });
