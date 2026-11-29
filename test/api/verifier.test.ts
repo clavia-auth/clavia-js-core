@@ -438,6 +438,42 @@ describe("a DPoP-bound token", () => {
     expect(challenge).toMatch(/^DPoP error="invalid_dpop_proof", algs="ES256 /);
   });
 
+  it("is refused when the request's path names another host and the proof was made for it", async () => {
+    const setup = await setUp();
+    const token = await setup.fake.apiToken({ jkt: setup.prover.jkt });
+    // `//evil.example/x` resolved as a reference would be https://evil.example/x: a proof made for another service.
+    const proof = await setup.prover.proof({ method: "GET", url: "https://evil.example/x", accessToken: token });
+    const request = new Request(`${API}//evil.example/x`, {
+      headers: { Authorization: `DPoP ${token}`, DPoP: proof },
+    });
+
+    const { error } = await refused(setup.verifier, request);
+
+    expect(error.reason).toBe("invalid_dpop_proof");
+  });
+
+  it("compares a path with dot segments or encoded ones against this API's origin", async () => {
+    const setup = await setUp();
+    for (const path of ["/reports/../admin", "/reports/%2e%2e/admin", "//evil.example/x"]) {
+      const token = await setup.fake.apiToken({ jkt: setup.prover.jkt });
+      const request = (proof: string) =>
+        new Request(`${API}${path}`, { headers: { Authorization: `DPoP ${token}`, DPoP: proof } });
+      const seen = new URL(`${API}${path}`).pathname;
+
+      // A proof for another origin with the same path is refused…
+      const elsewhere = await setup.prover.proof({
+        method: "GET",
+        url: `https://evil.example${seen}`,
+        accessToken: token,
+      });
+      expect((await refused(setup.verifier, request(elsewhere))).error.reason).toBe("invalid_dpop_proof");
+
+      // …and one for this API, at the path as the request has it, is accepted.
+      const here = await setup.prover.proof({ method: "GET", url: `${API}${seen}`, accessToken: token });
+      await expect(setup.verifier.verify(request(here))).resolves.toMatchObject({ jkt: setup.prover.jkt });
+    }
+  });
+
   it("is refused with a proof by a key it is not bound to", async () => {
     const setup = await setUp();
     const other = await dpopProver({ clock: setup.time });

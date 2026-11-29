@@ -334,11 +334,14 @@ export function createVerifier(options: VerifierOptions): Verifier {
         if (proof === null || proof.includes(",") || proof.trim() === "") {
           throw refuse("invalid_dpop_proof", "DPoP");
         }
+        const expected = proofUrl(url, request);
+        if (expected === null) {
+          throw refuse("invalid_dpop_proof", "DPoP");
+        }
         const holds = await proofHolds({
           proof: proof.trim(),
           method: request.method,
-          // The configured URL, never what the request says it was sent to.
-          url: new URL(new URL(request.url).pathname, url.origin),
+          url: expected,
           accessToken: token,
           jkt: checked.jkt,
           leeway,
@@ -381,6 +384,19 @@ export function createVerifier(options: VerifierOptions): Verifier {
         });
     },
   };
+}
+
+/**
+ * The URL a DPoP proof must name (`htu`): the configured URL's origin, never what the request says it was sent to,
+ * with the request's path. The path is set on a copy of the configured URL, never resolved as a reference against
+ * it: a path such as `//evil.example/x` would otherwise be read as another host, and a proof made for another
+ * service accepted here. `null` when the result is not on the configured origin, however that came about.
+ */
+function proofUrl(configured: URL, request: Request): URL | null {
+  const expected = new URL(configured.origin);
+  expected.pathname = new URL(request.url).pathname;
+
+  return expected.origin === configured.origin ? expected : null;
 }
 
 function accessToken(claims: Record<string, unknown>, checkedBy: AccessToken["checkedBy"]): AccessToken {
