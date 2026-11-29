@@ -1,6 +1,6 @@
 {
   "name": "@clavia-auth/core",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "The framework-free TypeScript core of the Clavia SDKs: a typed Management API client, and later sign-in and token checks.",
   "license": "BSD-3-Clause",
   "author": "Phayne Limited (https://phayne.io)",
