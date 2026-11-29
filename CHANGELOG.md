@@ -7,6 +7,14 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Changed
+
+- **A route's `acr` and `maxAge` no longer apply to a client acting as itself.** That is a token whose `sub` is its
+  `client_id` (RFC 9068 §2.2), now `AccessToken.machine`. Such a token has no person to step up, so it was refused
+  with a challenge it could never meet. Clavia's own Management API already lets it through
+  (clavia-auth/clavia#268). Its audience and scopes are still checked, and a token with no `sub` is still held to
+  the requirements. An API that wants a person on a route checks `token.sub !== null` itself.
+
 ## [0.4.0] - 2026-11-29
 
 One addition, for tests: a helper that makes a session's access token due. Tested against Clavia 0.6.1 and

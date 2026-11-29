@@ -351,6 +351,37 @@ describe("the route's requirements", () => {
     expect(challenge).toContain("max_age=300");
   });
 
+  it("spare a client acting as itself a level or a recent sign-in: it has no person to step up (sdks.md §2)", async () => {
+    const { fake, verifier } = await setUp();
+    const asJwt = await fake.apiToken({ sub: fake.clientId, scope: "read:reports" });
+    const byIntrospection = await fake.apiToken({ format: "opaque", sub: fake.clientId, scope: "read:reports" });
+    const requirements = { scopes: ["read:reports"], acr: "urn:example:mfa", maxAge: 300 };
+
+    for (const token of [asJwt, byIntrospection]) {
+      await expect(verifier.verify(bearer(token), requirements)).resolves.toMatchObject({ sub: null, machine: true });
+    }
+  });
+
+  it("hold a token with no sub to the level: its absence proves no machine (RFC 7662 §2.2)", async () => {
+    const { fake, verifier } = await setUp();
+    const token = await fake.apiToken({ format: "opaque", scope: "read:reports", claims: { sub: undefined } });
+
+    await expect(verifier.verify(bearer(token))).resolves.toMatchObject({ sub: null, machine: false });
+    const { error } = await refused(verifier, bearer(token), { acr: "urn:example:mfa" });
+    expect(error.reason).toBe("insufficient_user_authentication");
+    const old = await refused(verifier, bearer(token), { maxAge: 300 });
+    expect(old.error.reason).toBe("insufficient_user_authentication");
+  });
+
+  it("still hold a machine token to its scopes", async () => {
+    const { fake, verifier } = await setUp();
+    const token = await fake.apiToken({ sub: fake.clientId, scope: "read:reports" });
+
+    const { error } = await refused(verifier, bearer(token), { scopes: ["write:reports"], acr: "urn:example:mfa" });
+
+    expect(error.reason).toBe("insufficient_scope");
+  });
+
   it("accept a token that meets them", async () => {
     const { fake, verifier, time } = await setUp();
     const token = await fake.apiToken({
