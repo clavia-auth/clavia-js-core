@@ -368,6 +368,12 @@ export class Provider {
         }
       }
     }
+    // The issuer must sign with the algorithm the client is registered with: a configuration it cannot meet is
+    // refused at the first sign-in, not discovered as tokens refused one by one.
+    const advertised = metadata.id_token_signing_alg_values_supported;
+    if (Array.isArray(advertised) && !advertised.includes(this.#settings.idTokenSigningAlgorithm)) {
+      throw new SignInRefused("provider_error", { code: "id_token_signing_alg_not_supported" });
+    }
     const keep = maxAge === undefined ? DEFAULT_DISCOVERY_MS : Math.min(Number(maxAge) * 1000, MOST_DISCOVERY_MS);
     this.#server = { metadata, until: clock.now() + keep };
 
@@ -378,7 +384,13 @@ export class Provider {
     // oauth4webapi reads the system clock: the skew makes it read this one, so `exp` and `iat` follow it.
     const skew = Math.floor(this.#settings.clock.now() / 1000) - Math.floor(Date.now() / 1000);
 
-    return { client_id: this.#settings.clientId, [oauth.clockSkew]: skew };
+    // The algorithm the client is registered with (Registration §2): ID tokens are held to it, never to whatever
+    // discovery advertises (OIDC Core §3.1.3.7 step 7).
+    return {
+      client_id: this.#settings.clientId,
+      id_token_signed_response_alg: this.#settings.idTokenSigningAlgorithm,
+      [oauth.clockSkew]: skew,
+    };
   }
 
   #authentication(): oauth.ClientAuth {

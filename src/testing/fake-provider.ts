@@ -42,6 +42,12 @@ export interface FakeProviderOptions {
    * and binds the access token, and none gives a `Bearer` token.
    */
   readonly requireDpop?: boolean;
+  /**
+   * The algorithm ID tokens and logout tokens are signed with: `"RS256"` by default, as Clavia does, or `"ES256"`.
+   * The provider holds a key for each, publishes both and advertises both, so a token signed with the other one
+   * (`signedWith: "other-algorithm"`) is a genuine signature by the issuer, with an algorithm the client didn't choose.
+   */
+  readonly signingAlgorithm?: "RS256" | "ES256";
 }
 
 /** One answer to tamper with: the next ID token, as issued. */
@@ -50,8 +56,11 @@ export interface IdTokenTampering {
   readonly claims?: Readonly<Record<string, unknown>>;
   /** Header members replacing or adding to the ones issued (`alg`, `kid`…). */
   readonly header?: Readonly<Record<string, unknown>>;
-  /** Signed by the provider's key (by default), by a key it never published, or not at all (`alg: none`). */
-  readonly signedWith?: "issuer" | "foreign" | "none";
+  /**
+   * Signed by the provider's key (by default), by its key for the other algorithm it advertises (`other-algorithm`),
+   * by a key it never published, or not at all (`alg: none`).
+   */
+  readonly signedWith?: "issuer" | "other-algorithm" | "foreign" | "none";
 }
 
 /** The same tampering, for a logout token (Back-Channel Logout 1.0 §2.4): `claims`, `header`, `signedWith`. */
@@ -149,8 +158,9 @@ interface Grant {
 }
 
 /**
- * A fake OpenID Connect provider for tests: it holds an ES256 key, issues real signed tokens, and checks what a
- * real one would (client authentication, PKCE S256, the redirect URI, codes used once).
+ * A fake OpenID Connect provider for tests: it holds an RS256 and an ES256 key, issues real signed tokens (ID and
+ * logout tokens with RS256 by default, API tokens with ES256), and checks what a real one would (client
+ * authentication, PKCE S256, the redirect URI, codes used once).
  *
  * @example
  * ```ts
@@ -184,8 +194,35 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   const acrValuesSupported = options.acrValuesSupported ?? ["urn:example:acr:mfa"];
   const authorizations: URLSearchParams[] = [];
 
-  const signing = await keyPair("fake-key");
-  const foreign = await keyPair("fake-key");
+  /** The EC key: API tokens, and ID and logout tokens when `signingAlgorithm` is ES256. */
+  const signing = await keyPair("fake-key", "ES256");
+  const foreign = await keyPair("fake-key", "ES256");
+  /** The RSA key: ID and logout tokens by default. */
+  const signingRsa = await keyPair("fake-rsa-key", "RS256");
+  const foreignRsa = await keyPair("fake-rsa-key", "RS256");
+  const tokenAlgorithm = options.signingAlgorithm ?? "RS256";
+  /** The key, and its foreign twin, an ID or logout token is signed with: as configured, or the other algorithm. */
+  const tokenKeys = (signedWith: IdTokenTampering["signedWith"]) => {
+    const algorithm =
+      signedWith === "other-algorithm" ? (tokenAlgorithm === "RS256" ? "ES256" : "RS256") : tokenAlgorithm;
+
+    return algorithm === "RS256" ? { own: signingRsa, foreign: foreignRsa } : { own: signing, foreign };
+  };
+  /** An ID or logout token, signed as `signedWith` says. */
+  const signToken = (
+    header: Record<string, unknown>,
+    claims: Record<string, unknown>,
+    signedWith: IdTokenTampering["signedWith"] = "issuer",
+  ) => {
+    const keys = tokenKeys(signedWith);
+    const key = signedWith === "foreign" ? keys.foreign : keys.own;
+
+    return jwt(
+      { alg: signedWith === "none" ? "none" : key.alg, kid: key.kid, ...header },
+      claims,
+      signedWith === "none" ? null : key,
+    );
+  };
   const requests: FakeProviderRequest[] = [];
   const pushed = new Map<string, URLSearchParams>();
   const codes = new Map<string, Grant>();
@@ -246,19 +283,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
       ...(parameters.has("acr_values") ? { acr: (parameters.get("acr_values") ?? "").split(" ")[0] } : {}),
       ...tampering.claims,
     };
-    const signedWith = tampering.signedWith ?? "issuer";
-    const header: Record<string, unknown> = {
-      alg: signedWith === "none" ? "none" : "ES256",
-      typ: "JWT",
-      kid: signing.kid,
-      ...tampering.header,
-    };
-
-    return jwt(
-      header,
-      claims,
-      signedWith === "none" ? null : signedWith === "foreign" ? foreign.privateKey : signing.privateKey,
-    );
+    return signToken({ typ: "JWT", ...tampering.header }, claims, tampering.signedWith);
   };
 
   /**
@@ -344,7 +369,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
             authorization_response_iss_parameter_supported: issParameter,
             response_types_supported: ["code"],
             subject_types_supported: ["public"],
-            id_token_signing_alg_values_supported: ["ES256"],
+            id_token_signing_alg_values_supported: ["RS256", "ES256"],
             code_challenge_methods_supported: ["S256"],
             token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
             acr_values_supported: acrValuesSupported,
@@ -357,7 +382,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         );
       }
       case "GET /.well-known/jwks.json":
-        return json({ keys: [signing.publicJwk] });
+        return json({ keys: [signingRsa.publicJwk, signing.publicJwk] });
       case "POST /oauth2/par": {
         if (!par) {
           return oauthError("invalid_request", 404);
@@ -549,11 +574,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         return hmacJwt(header, claims, utf8.encode(JSON.stringify(signing.publicJwk)));
       }
 
-      return jwt(
-        header,
-        claims,
-        signedWith === "none" ? null : signedWith === "foreign" ? foreign.privateKey : signing.privateKey,
-      );
+      return jwt(header, claims, signedWith === "none" ? null : signedWith === "foreign" ? foreign : signing);
     },
     authorizations,
     async logoutToken(tampering = {}) {
@@ -569,19 +590,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         events: { "http://schemas.openid.net/event/backchannel-logout": {} },
         ...tampering.claims,
       };
-      const signedWith = tampering.signedWith ?? "issuer";
-      const header: Record<string, unknown> = {
-        alg: signedWith === "none" ? "none" : "ES256",
-        typ: "logout+jwt",
-        kid: signing.kid,
-        ...tampering.header,
-      };
-
-      return jwt(
-        header,
-        claims,
-        signedWith === "none" ? null : signedWith === "foreign" ? foreign.privateKey : signing.privateKey,
-      );
+      return signToken({ typ: "logout+jwt", ...tampering.header }, claims, tampering.signedWith);
     },
     next,
     fetch: async (input, init) => {
@@ -646,22 +655,42 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   }
 }
 
-async function keyPair(kid: string) {
-  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-  const publicJwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid, alg: "ES256", use: "sig" };
+interface SigningKey {
+  readonly kid: string;
+  readonly alg: "RS256" | "ES256";
+  readonly privateKey: CryptoKey;
+  readonly publicJwk: JsonWebKey & { readonly kid: string };
+}
+
+async function keyPair(kid: string, alg: "RS256" | "ES256"): Promise<SigningKey> {
+  const pair =
+    alg === "ES256"
+      ? await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
+      : await crypto.subtle.generateKey(
+          {
+            name: "RSASSA-PKCS1-v1_5",
+            modulusLength: 2048,
+            publicExponent: new Uint8Array([1, 0, 1]),
+            hash: "SHA-256",
+          },
+          true,
+          ["sign", "verify"],
+        );
+  const publicJwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid, alg, use: "sig" };
   delete publicJwk.key_ops;
   delete publicJwk.ext;
 
-  return { kid, privateKey: pair.privateKey, publicJwk };
+  return { kid, alg, privateKey: pair.privateKey, publicJwk };
 }
 
-async function jwt(header: Record<string, unknown>, claims: Record<string, unknown>, key: CryptoKey | null) {
+async function jwt(header: Record<string, unknown>, claims: Record<string, unknown>, key: SigningKey | null) {
   const encode = (value: unknown) => toBase64Url(utf8.encode(JSON.stringify(value)));
   const input = `${encode(header)}.${encode(claims)}`;
   if (key === null) {
     return `${input}.`;
   }
-  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(input));
+  const algorithm = key.alg === "ES256" ? { name: "ECDSA", hash: "SHA-256" } : { name: "RSASSA-PKCS1-v1_5" };
+  const signature = await crypto.subtle.sign(algorithm, key.privateKey, utf8.encode(input));
 
   return `${input}.${toBase64Url(new Uint8Array(signature))}`;
 }

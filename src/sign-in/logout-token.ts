@@ -23,21 +23,6 @@ const IAT_WINDOW_SECONDS = 5 * 60;
 const REPLAY_TTL_SECONDS = 2 * IAT_WINDOW_SECONDS;
 /** The keys are fetched again on an unknown `kid`, at most once a minute. */
 const KEYS_REFETCH_MS = 60_000;
-/** Only signatures with a key pair: never `none`, never a secret shared with the client. */
-const ALGORITHMS = [
-  "RS256",
-  "RS384",
-  "RS512",
-  "PS256",
-  "PS384",
-  "PS512",
-  "ES256",
-  "ES384",
-  "ES512",
-  "EdDSA",
-  "Ed25519",
-];
-
 /** Whose sessions a logout token ends: every session of its `sid`, or of its `sub` when it names no `sid`. */
 export interface LogoutTarget {
   readonly sid: string | null;
@@ -80,7 +65,8 @@ export class LogoutTokens {
     // The issuer as discovery named it, from the document already read: discovery is read again only when none was.
     const server = this.#provider.knownServer() ?? (await this.#provider.server());
     const issuer = server.issuer;
-    const algorithms = expectedAlgorithms(server.id_token_signing_alg_values_supported);
+    // Signed as an ID token is (Back-Channel Logout 1.0 §2.4): with the algorithm the client is registered with.
+    const algorithms = [this.#settings.idTokenSigningAlgorithm];
     const now = this.#settings.clock.now();
     let claims: Record<string, unknown>;
     try {
@@ -188,16 +174,6 @@ export class LogoutTokens {
 
     return body as JSONWebKeySet;
   }
-}
-
-/**
- * The algorithms a logout token may be signed with: those an ID token may be (Back-Channel Logout §2.6 step 3, OIDC
- * Core §3.1.3.7 step 7), as oauth4webapi holds the ID tokens to them. The core registers no
- * `id_token_signed_response_alg`, so that is what discovery advertises in `id_token_signing_alg_values_supported`,
- * or RS256 when it advertises none; never `none`, never a secret shared with the client.
- */
-function expectedAlgorithms(advertised: readonly string[] | undefined): string[] {
-  return (advertised ?? ["RS256"]).filter((algorithm) => ALGORITHMS.includes(algorithm));
 }
 
 async function sha256(value: string): Promise<string> {

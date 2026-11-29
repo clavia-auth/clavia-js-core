@@ -7,6 +7,19 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Changed
+
+- **ID tokens and back-channel logout tokens are held to the algorithm the client is registered with,**
+  `idTokenSigningAlgorithm`, a new option of `createClavia`: RS256 by default, OpenID Connect Registration's own
+  default for `id_token_signed_response_alg` (OIDC Core §3.1.3.7 step 7; Back-Channel Logout 1.0 §2.4). They were
+  accepted with any algorithm discovery advertised, so a token signed with another of the issuer's keys and
+  algorithms passed. An issuer that signs this client's tokens with anything but RS256 now needs the option set
+  (`idTokenSigningAlgorithm: "ES256"`, as the client is registered there); a discovery document that does not
+  advertise it refuses the first sign-in (`provider_error`). Clavia signs with RS256: nothing to do for it. Never
+  `none` or `HS*`: refused at start.
+- `fakeProvider` signs ID and logout tokens with RS256 by default, holds an ES256 key too and advertises both;
+  `signingAlgorithm: "ES256"` switches, and `signedWith: "other-algorithm"` signs with the other one.
+
 ### Fixed
 
 - Checking a back-channel logout token no longer calls the issuer once its keys are known. The issuer comes from
@@ -17,10 +30,9 @@ the Clavia release it is generated from and tested against.
 
 ### Security
 
-- A back-channel logout token is held to the algorithms an ID token is (Back-Channel Logout §2.6, OpenID Connect
-  Core §3.1.3.7): those discovery advertises in `id_token_signing_alg_values_supported`, or RS256. It was accepted
-  with any key-pair algorithm the issuer's keys allowed, so a token signed with another of the issuer's keys and
-  algorithms passed. Found by the conformance suite's `rpinitlogout-wrong-alg`.
+- A back-channel logout token signed by the issuer's key with an algorithm the client didn't choose was accepted
+  (the conformance suite's `rpinitlogout-wrong-alg`): it is now refused, held to `idTokenSigningAlgorithm` as an ID
+  token is (see Changed).
 
 ## [0.5.0] - 2026-11-29
 

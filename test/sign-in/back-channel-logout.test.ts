@@ -199,12 +199,19 @@ describe("back-channel logout", () => {
     expect(discovery()).toBe(discovered);
   });
 
-  it("refuses a logout token signed with an algorithm an ID token may not be, though by the issuer's key", async () => {
-    const { fake, logout } = await setUp();
-    // The issuer signs with ES256, but advertises RS256 alone for ID tokens: a logout token is held to the same.
-    fake.next.discovery = { id_token_signing_alg_values_supported: ["RS256"] };
+  it("refuses a logout token signed with another algorithm the issuer advertises, though by its own key", async () => {
+    const { logout } = await setUp();
 
-    expect((await logout()).status).toBe(400);
+    // The client is registered with RS256 (the default): an ES256 signature by the issuer's ES256 key is refused.
+    expect((await logout({ signedWith: "other-algorithm" })).status).toBe(400);
+    expect((await logout()).status).toBe(200);
+  });
+
+  it("accepts the algorithm the client is registered with, and refuses RS256 then", async () => {
+    const { logout } = await setUp({ idTokenSigningAlgorithm: "ES256" }, { signingAlgorithm: "ES256" });
+
+    expect((await logout()).status).toBe(200);
+    expect((await logout({ signedWith: "other-algorithm" })).status).toBe(400);
   });
 
   it("still fetches the keys when a logout token is the first thing it checks", async () => {
