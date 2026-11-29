@@ -22,7 +22,10 @@
   "oidcc-client-basic-certification-test-plan[client_registration=static_client][request_type=plain_http_request] / oidcc-client-test-userinfo-invalid-sub[client_auth_type=client_secret_basic][response_mode=default][response_type=code]": "PASSED",
   "oidcc-client-basic-certification-test-plan[client_registration=static_client][request_type=plain_http_request] / oidcc-client-test[client_auth_type=client_secret_basic][response_mode=default][response_type=code]": "PASSED",
   "oidcc-client-config-certification-test-plan[client_auth_type=client_secret_basic][client_registration=static_client][request_type=plain_http_request][response_mode=default] / oidcc-client-test-discovery-issuer-mismatch[response_type=code]": "PASSED",
-  "oidcc-client-config-certification-test-plan[client_auth_type=client_secret_basic][client_registration=static_client][request_type=plain_http_request][response_mode=default] / oidcc-client-test-discovery-jwks-uri-keys[response_type=code]": "FAILED",
+  "oidcc-client-config-certification-test-plan[client_auth_type=client_secret_basic][client_registration=static_client][request_type=plain_http_request][response_mode=default] / oidcc-client-test-discovery-jwks-uri-keys[response_type=code]": {
+    "result": "FAILED",
+    "reason": "Illegal test state change: FINISHED -> RUNNING"
+  },
   "oidcc-client-config-certification-test-plan[client_auth_type=client_secret_basic][client_registration=static_client][request_type=plain_http_request][response_mode=default] / oidcc-client-test-discovery-openid-config[response_type=code]": "PASSED",
   "oidcc-client-config-certification-test-plan[client_auth_type=client_secret_basic][client_registration=static_client][request_type=plain_http_request][response_mode=default] / oidcc-client-test-idtoken-sig-none[response_type=code]": "SKIPPED",
   "oidcc-client-config-certification-test-plan[client_auth_type=client_secret_basic][client_registration=static_client][request_type=plain_http_request][response_mode=default] / oidcc-client-test-signing-key-rotation-just-before-signing[response_type=code]": "PASSED",

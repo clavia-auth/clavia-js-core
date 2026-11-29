@@ -29,7 +29,10 @@ seconds (`waitTimeoutSeconds`) for a call that must not come.
      serves on this machine.
 3. **The comparison:** every module's outcome is compared with `baseline.json`, module by module and in both
    directions, as clavia's `compare.py` does. A worse outcome is a regression; a better one means the baseline is
-   stale; any difference exits 1.
+   stale; any difference exits 1. An accepted failure is pinned to its reason (`{ "result": "FAILED", "reason":
+"…" }`): the module must fail, and every failure the suite logs for it must carry that reason, so another failure
+   of the same module is not hidden behind the accepted one. The comparison lives in `compare.mjs`, tested without
+   the suite (`test/conformance/compare.test.ts`); `--write-baseline` keeps a pinned reason while it still holds.
 
 Nothing goes in `/etc/hosts`: the harness calls the suite's name on 127.0.0.1. The suite reaches the relying party
 at `rp.clavia.test`, mapped to the Docker host (`host-gateway`). On Linux the harness then listens on every address
@@ -83,6 +86,9 @@ to support unsigned (alg: none) id_tokens this is okay". The core never accepts 
   module's end.
 - **What it would take:** only a relying party that skips userinfo, or fetches the keys before any sign-in, passes
   this module. Neither is how the core signs a person in.
+- **Accepted, and pinned to its reason:** the baseline records it as `{ "result": "FAILED", "reason": "Illegal test
+state change: FINISHED -> RUNNING" }`, so the run fails if the module passes, or fails for any other reason. A
+  bare `FAILED` would hide a real failure of the same module behind this accepted one.
 
 **Failed: all of Back-Channel RP logout,** with the suite's "Read timed out" on its POST of the logout token.
 

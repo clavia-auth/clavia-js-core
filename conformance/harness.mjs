@@ -20,6 +20,7 @@ import { argv, env, exit } from "node:process";
 import { Agent, buildConnector, fetch as undiciFetch } from "undici";
 
 import { createClavia, memoryAttemptStore, memoryReplayCache, memorySessionStore } from "../dist/index.js";
+import { differences as compare, nextBaseline } from "./compare.mjs";
 
 const SUITE = (env.CLAVIA_CONFORMANCE_SUITE ?? "https://suite.clavia.test:18443").replace(/\/$/, "");
 const RP_PORT = Number(env.CLAVIA_CONFORMANCE_RP_PORT ?? "18444");
@@ -122,6 +123,21 @@ const variantName = (value) =>
         .join("");
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** What the suite logged as a failure for a module: the messages a pinned failure's reason is checked against. */
+async function failuresOf(id) {
+  try {
+    const entries = await api("GET", `api/log/${id}`);
+
+    return (Array.isArray(entries) ? entries : [])
+      .filter((entry) => entry?.result === "FAILURE")
+      .map((entry) => String(entry.msg ?? entry.error ?? "a failure with no message"));
+  } catch (error) {
+    log(`  the module's log could not be read: ${String(error)}`);
+
+    return [];
+  }
+}
 
 async function waitFor(id, states, seconds) {
   const until = Date.now() + seconds * 1000;
@@ -287,6 +303,7 @@ async function main() {
   await new Promise((resolve) => server.listen(RP_PORT, RP_BIND, resolve));
   mkdirSync(out, { recursive: true });
   const results = {};
+  const failures = {};
 
   for (const plan of PLANS.filter((entry) => only === undefined || entry.name.includes(only))) {
     const created = await api(
@@ -321,6 +338,12 @@ async function main() {
       current = null;
       results[name] = String(info.result ?? info.status ?? "UNKNOWN");
       log(`  → ${results[name]}`);
+      if (results[name] === "FAILED") {
+        failures[name] = await failuresOf(runner.id);
+        for (const failure of failures[name]) {
+          log(`    ${failure}`);
+        }
+      }
     }
 
     try {
@@ -334,14 +357,10 @@ async function main() {
 
   const sorted = Object.fromEntries(Object.entries(results).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(`${out}/results.json`, `${JSON.stringify(sorted, null, 2)}\n`);
+  writeFileSync(`${out}/failures.json`, `${JSON.stringify(failures, null, 2)}\n`);
   writeFileSync(`${out}/run.log`, `${lines.join("\n")}\n`);
   if (only !== undefined) {
     console.log(`Only the plans matching "${only}" ran: the baseline is not compared.`);
-    return 0;
-  }
-  if (writeBaseline) {
-    writeFileSync(baselinePath, `${JSON.stringify(sorted, null, 2)}\n`);
-    console.log(`Recorded as ${baselinePath}.`);
     return 0;
   }
 
@@ -351,24 +370,16 @@ async function main() {
   } catch {
     // No baseline yet: every module is new.
   }
-  const ORDER = ["PASSED", "REVIEW", "WARNING", "SKIPPED", "FAILED"];
-  const rank = (outcome) => (ORDER.includes(outcome) ? ORDER.indexOf(outcome) : ORDER.length);
-  const differences = [...new Set([...Object.keys(baseline), ...Object.keys(sorted)])]
-    .sort()
-    .filter((name) => baseline[name] !== sorted[name])
-    .map((name) => {
-      const [expected, actual] = [baseline[name], sorted[name]];
-      const why =
-        expected === undefined
-          ? "new module"
-          : actual === undefined
-            ? "module gone"
-            : rank(actual) > rank(expected)
-              ? "regression"
-              : "now better: the baseline is stale";
+  if (writeBaseline) {
+    // A failure pinned to its reason stays pinned while the module still fails for it.
+    writeFileSync(baselinePath, `${JSON.stringify(nextBaseline(baseline, sorted, failures), null, 2)}\n`);
+    console.log(`Recorded as ${baselinePath}.`);
+    return 0;
+  }
 
-      return `| \`${name}\` | ${expected ?? "—"} | ${actual ?? "—"} | ${why} |`;
-    });
+  const differences = compare(baseline, sorted, failures).map(
+    ({ name, expected, actual, why }) => `| \`${name}\` | ${expected} | ${actual} | ${why} |`,
+  );
   const count = Object.keys(sorted).length;
   const report =
     differences.length === 0
@@ -381,7 +392,8 @@ async function main() {
           ...differences,
           "",
           "A regression is a bug or a change to explain. A module that now does better means the baseline is",
-          "stale: update it (`--write-baseline`, or by hand) in the change that improved it.",
+          "stale: update it (`--write-baseline`, or by hand) in the change that improved it. An accepted failure",
+          "that now fails for another reason is a new failure, hidden behind the accepted one until now.",
           "",
         ].join("\n");
   writeFileSync(`${out}/report.md`, report);
