@@ -156,6 +156,7 @@ function isAttempt(value: unknown): value is SignInAttempt {
     typeof value.codeVerifier === "string" &&
     typeof value.returnTo === "string" &&
     isNullable(value.acrValues, "string") &&
+    (value.maxAge === undefined || value.maxAge === null || typeof value.maxAge === "number") &&
     (value.dpopKey === null || isRecord(value.dpopKey))
   );
 }

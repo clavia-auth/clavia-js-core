@@ -1,6 +1,6 @@
 import { type Clock, systemClock } from "../clock.js";
 import { fromBase64Url } from "../encoding.js";
-import type { AttemptStore, SessionStore } from "../session/ports.js";
+import type { AttemptStore, ReplayCache, SessionStore } from "../session/ports.js";
 import type { JsonValue, Person } from "../session/values.js";
 import { isLoopback, secureUrl } from "../urls.js";
 import type { SignInRefused } from "./refused.js";
@@ -40,7 +40,8 @@ export interface ClaviaOptions {
   };
   readonly routes?: {
     /**
-     * Where the routes are served: `/auth` by default (`/auth/sign-in`, `/auth/callback`, `/auth/sign-out`).
+     * Where the routes are served: `/auth` by default (`/auth/sign-in`, `/auth/callback`, `/auth/sign-out`,
+     * `/auth/backchannel-logout`).
      * A local path.
      */
     readonly base?: string;
@@ -54,6 +55,12 @@ export interface ClaviaOptions {
   readonly sessions: SessionStore;
   /** Where sign-in attempts are kept, for ten minutes each. */
   readonly attempts: AttemptStore;
+  /**
+   * Where back-channel logout tokens are remembered, so each is accepted once (`memoryReplayCache` in
+   * development, `redisReplayCache` in production). Without it, `POST {base}/backchannel-logout` answers `501`:
+   * back-channel logout is off.
+   */
+  readonly replayCache?: ReplayCache;
   /**
    * Called once a person has signed in, before the session is made: returns the session's `data`, or `false`
    * to refuse the sign-in (`access_denied`). Returning nothing keeps `data` at `null`.
@@ -98,6 +105,7 @@ export interface Settings {
   readonly signedOutUrl: URL;
   readonly sessions: SessionStore;
   readonly attempts: AttemptStore;
+  readonly replayCache: ReplayCache | null;
   readonly onSignedIn: ClaviaOptions["onSignedIn"];
   readonly signInFailed: ClaviaOptions["signInFailed"];
   readonly fetch: typeof fetch;
@@ -133,6 +141,16 @@ export function settings(options: ClaviaOptions): Settings {
   });
   if (typeof options.sessions !== "object" || typeof options.attempts !== "object") {
     throw new TypeError("sessions and attempts are required: the stores sessions and sign-in attempts are kept in.");
+  }
+  // Checked at run time too: an application in JavaScript passes what it likes.
+  const replayCache: unknown = options.replayCache;
+  if (
+    replayCache !== undefined &&
+    (typeof replayCache !== "object" ||
+      replayCache === null ||
+      typeof (replayCache as ReplayCache).claim !== "function")
+  ) {
+    throw new TypeError("replayCache, when given, is a ReplayCache: an object with claim(key, ttl).");
   }
 
   const absoluteLifetime = within(
@@ -175,6 +193,7 @@ export function settings(options: ClaviaOptions): Settings {
     signedOutUrl: new URL(signedOutPath, appUrl),
     sessions: options.sessions,
     attempts: options.attempts,
+    replayCache: options.replayCache ?? null,
     onSignedIn: options.onSignedIn,
     signInFailed: options.signInFailed,
     fetch: options.fetch ?? globalThis.fetch.bind(globalThis),

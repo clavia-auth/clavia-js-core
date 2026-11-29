@@ -79,6 +79,13 @@ export class Provider {
     if (this.#settings.audience !== null) {
       parameters.set("audience", this.#settings.audience);
     }
+    // A step-up (RFC 9470 §4): the level the API asked for, and how recent the sign-in must be.
+    if (attempt.acrValues !== null) {
+      parameters.set("acr_values", attempt.acrValues);
+    }
+    if (typeof attempt.maxAge === "number") {
+      parameters.set("max_age", String(attempt.maxAge));
+    }
     const url = new URL(authorizationEndpoint);
     if (server.pushed_authorization_request_endpoint !== undefined) {
       // RFC 9126: the parameters never reach the address bar.
@@ -127,6 +134,8 @@ export class Provider {
       const tokens = await oauth.processAuthorizationCodeResponse(server, client, response, {
         expectedNonce: attempt.nonce,
         requireIdToken: true,
+        // With max_age asked for, the ID token's auth_time must be that recent (OpenID Connect Core §3.1.3.7).
+        ...(typeof attempt.maxAge === "number" ? { maxAge: attempt.maxAge } : {}),
       });
       await oauth.validateApplicationLevelSignature(server, response, {
         ...this.#http(),
