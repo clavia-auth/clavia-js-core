@@ -7,6 +7,11 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
+One addition, for `@clavia-auth/next`'s proxy. Tested against Clavia 0.6.1 and `edge`; the Management API client is
+unchanged, still generated from Clavia 0.6.1.
+
 ### Added
 
 - `clavia.hasSessionCookie(request)`: whether a request carries a session cookie shaped like a handle, reading no
@@ -77,6 +82,7 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/clavia-auth/clavia-js-core/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/clavia-auth/clavia-js-core/releases/tag/v0.1.0
