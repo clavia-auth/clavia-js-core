@@ -2,20 +2,75 @@
 
 `@clavia-auth/core` · [npm](https://www.npmjs.com/package/@clavia-auth/core)
 
-The framework-free TypeScript core of the Clavia SDKs, on the Fetch API, Web Crypto and Promises. The SDKs are designed in clavia's `docs/design/sdks.md` ([clavia#224](https://github.com/clavia-auth/clavia/issues/224)); the first entry point is here, the rest follows.
-
-## The Management API
-
-`@clavia-auth/core/management` is a typed client for Clavia's Management API, generated from the OpenAPI document of a stated Clavia release (0.6.1 today, `CONTRACT_RELEASE`), with its own access token by the client credentials grant.
+The framework-free TypeScript core of the Clavia SDKs, on the Fetch API, Web Crypto and Promises: sign-in for a backend, with refreshes serialised across processes, back-channel logout, step-up and DPoP; access token checks for an API; and a typed Management API client. It runs wherever `fetch` does (Node.js 22.12 and later, Bun, Deno, workers), server-side only, and follows the standards only, configured from the issuer's discovery document. `@clavia-auth/next` and `@clavia-auth/effect` are built on it. The design is clavia's `docs/design/sdks.md`.
 
 ```bash
 npm install @clavia-auth/core
 ```
 
+**From install to a signed-in person:** [`examples/core`](examples/core/README.md) is an application on the core alone (Node.js's HTTP server, sessions in Redis): register a confidential client at your Clavia, set five variables, and run it.
+
+## Sign people in
+
+`createClavia` signs people in as a backend for frontend: the code flow with PKCE, a pushed authorization request whenever the issuer offers one, the ID token checked, the person read from userinfo. The session stays on the server, sealed, behind a 256-bit handle in one `__Host-` cookie; no token ever reaches the browser.
+
+```ts
+import { createClavia } from "@clavia-auth/core";
+import { redisAttemptStore, redisReplayCache, redisSessionStore } from "@clavia-auth/core/redis";
+import { Redis } from "ioredis";
+
+const redis = new Redis(process.env.REDIS_URL!);
+const clavia = createClavia({
+  issuer: "https://auth.example.com",
+  clientId: process.env.CLAVIA_CLIENT_ID!,
+  clientSecret: process.env.CLAVIA_CLIENT_SECRET!,
+  appUrl: "https://app.example.com",
+  sessionKey: process.env.CLAVIA_SESSION_KEY!, // 32 bytes, base64url; a list rotates them
+  sessions: redisSessionStore(redis),
+  attempts: redisAttemptStore(redis),
+  replayCache: redisReplayCache(redis),
+});
+
+// Any server speaking Request and Response:
+if (new URL(request.url).pathname.startsWith("/auth/")) return clavia.handle(request);
+const session = await clavia.session(request); // { person, scopes, data } | null, never a token
+const token = await clavia.accessToken(request); // string | null, refreshed first when due
+const answer = await clavia.fetch(request, "https://reports.example.com/api"); // the token attached
+```
+
+- **Routes.** `handle()` serves `GET /auth/sign-in?return_to=/path` (a local path only), `GET /auth/callback`, `POST /auth/sign-out` (from the application's own pages: a foreign `Origin` is refused) and `POST /auth/backchannel-logout`. Register `{appUrl}/auth/callback` as a redirect URI and `{appUrl}/` as a post-logout redirect URI (`routes.base` and `signedOutPath` move them).
+- **Refresh.** Clavia spends a refresh token on every use. `accessToken()` refreshes within a minute of expiry, under the session's lock, after reading the session again: requests in parallel, in any number of processes, make one refresh between them. A refresh token the issuer refuses ends the session (`null`); any other failure throws and keeps it.
+- **Stores.** `sessions`, `attempts` and `replayCache` are ports: `@clavia-auth/core/redis` for production (on `ioredis`, an optional peer dependency; Redis 7, standalone or Sentinel), `memorySessionStore`, `memoryAttemptStore` and `memoryReplayCache` for tests and one development process (refused with `production: true`), or an application's own, passing the contracts of `@clavia-auth/core/testing`.
+- **Options.** `scopes` (`openid profile email` by default), `audience` (the one API the session's token is for), `session.absoluteLifetime` and `idleLifetime`, `onSignedIn(person, claims)` (returns the session's `data`, or `false` to refuse), `signInFailed` (the page of a refused sign-in), `hasSessionCookie(request)` for a proxy's early redirect. The core reads no environment: the application, or the adapter, passes every option.
+- **Errors** are a closed set, each with a `_tag`: `SignInRefused`, `StepUpRequired`, `TokenRefused`, `ManagementError` (`ClaviaError`).
+
+## Back-channel logout and step-up
+
+- **Back-channel logout.** When a session ends at Clavia (an operator, a deactivation, a directory), Clavia posts a logout token to `{appUrl}/auth/backchannel-logout`, which ends every session of that `sid`, or of that person. Register it as the client's back-channel logout URI. The token is checked as Back-Channel Logout 1.0 §2.6 says, and accepted once through `replayCache`.
+- **Step-up** (RFC 9470). An API asking for a stronger sign-in answers `401 insufficient_user_authentication`: `clavia.fetch()` throws a `StepUpRequired`, and `stepUpRequired(response)` reads one from any answer. Its `signInPath(returnTo)` sends the person to sign in again at the level asked for, and back:
+
+  ```ts
+  try {
+    return await clavia.fetch(request, "https://reports.example.com/api");
+  } catch (error) {
+    if (error instanceof StepUpRequired)
+      return Response.redirect(new URL(error.signInPath("/reports"), request.url), 303);
+    throw error;
+  }
+  ```
+
+## DPoP
+
+With `dpop: true`, for a client registered with `dpop_bound_access_tokens`, every session gets a key of its own, made at sign-in and sealed with it: token requests, userinfo and `clavia.fetch()` carry a proof made with it (RFC 9449), so a stolen access token is of no use without the key. A nonce the server asks for is handled.
+
+## The Management API
+
+`@clavia-auth/core/management` is a typed client for Clavia's Management API, generated from the OpenAPI document of a stated Clavia release (0.6.1 today, `CONTRACT_RELEASE`), acting as a machine with its own access token by the client credentials grant, or as the person signed in.
+
 ```ts
 import { createManagementClient, ManagementError } from "@clavia-auth/core/management";
 
-const clavia = createManagementClient({
+const management = createManagementClient({
   issuer: "https://auth.example.com",
   baseUrl: "https://management.example.com/api/v1",
   audience: "https://management.example.com/api/v1/",
@@ -23,9 +78,9 @@ const clavia = createManagementClient({
   clientSecret: process.env.CLAVIA_MANAGEMENT_CLIENT_SECRET!,
 });
 
-const user = await clavia.users.create({ email: "ada@example.com", name: "Ada" });
-const page = await clavia.users.list({ q: "ada", per_page: 20 });
-await clavia.users.update(user.id, { name: "Ada Lovelace" });
+const user = await management.users.create({ email: "ada@example.com", name: "Ada" });
+const page = await management.users.list({ q: "ada", per_page: 20 });
+await management.users.update(user.id, { name: "Ada Lovelace" });
 ```
 
 - **Options.** `baseUrl` and `audience` are taken as given, never worked out from the issuer: an operator can rename the audience (`CLAVIA_MANAGEMENT_API_IDENTIFIER`). The client must be granted on the Management API; `scopes` narrows what it asks for, `clientAuthentication` is `client_secret_basic` (the default) or `client_secret_post`, as registered.
@@ -75,24 +130,27 @@ export async function GET(request: Request): Promise<Response> {
 - **Requirements.** `scopes` (refused with `403 insufficient_scope`), then `acr` and `maxAge` (refused with `401 insufficient_user_authentication`, RFC 9470, so the client sends the person through a step-up). A client acting as itself, whose `sub` is its `client_id` (`token.machine`), has no person to step up: `acr` and `maxAge` don't apply to it, and its scopes still do. A token with no `sub` is held to them.
 - **Refusals.** `TokenRefused.response()` is the answer to send: its status, its `WWW-Authenticate` challenge naming the API's metadata, `Cache-Control: no-store`, never the token. `verifier.metadataRoute()` serves that metadata (RFC 9728).
 
-## What comes next
+## Testing an application
 
-- **Discovery**: everything configured from the issuer's metadata (OpenID Connect Discovery, RFC 8414).
-- **Sign-in for a backend**: the authorization code flow with PKCE, pushed authorization requests (RFC 9126), the ID token checked.
-- **Sessions and refresh**: refresh tokens rotate with no grace period on Clavia, so refreshes are serialised; the session store and the lock are interfaces an application or an adapter provides.
-- **Token checks for an API**: JWT access tokens (RFC 9068), introspection (RFC 7662), DPoP (RFC 9449).
-- **Back-channel logout** (OpenID Connect Back-Channel Logout 1.0) and step-up (RFC 9470).
-- **Errors** as a closed, typed set (a discriminated union on `_tag`), so adapters map them one to one.
+`@clavia-auth/core/testing` is for an application's or an adapter's own tests:
 
-Every SDK follows the standards only, configures itself from the issuer, and depends on nothing specific to Clavia, so it can be certified with the OpenID Foundation's relying-party tests.
+- `SessionStoreContract`, `AttemptStoreContract` and `ReplayCacheContract`: the cases an application's own store must pass, for any test runner (`for (const c of SessionStoreContract) it(c.name, () => c.run({ store, elapse }))`).
+- `fakeProvider()`: an OpenID Connect provider answering through the `fetch` option, with real signed tokens, refreshes, revocation, DPoP and introspection, and told to answer wrongly once for the attack tests.
+- `dpopProver()`: DPoP proofs, good and bad, for an API's tests.
+- `expireAccessToken({ sessions, sessionKey, handle })`: makes a session's access token due, so the next `accessToken()` refreshes against a real issuer. Tests only: it holds the session key.
+
+## Conformance
+
+The OpenID Foundation's relying-party plans run nightly against the core: Basic RP passes, Config RP passes but for one module whose design no relying party calling userinfo can pass, and Back-Channel RP logout waits on [#49](https://github.com/clavia-auth/clavia-js-core/issues/49). [conformance/README.md](conformance/README.md) gives every module and why.
 
 ## The Clavia SDKs
 
-| Repository                                                          | Package               | For                                                          |
-| ------------------------------------------------------------------- | --------------------- | ------------------------------------------------------------ |
-| [clavia-js-core](https://github.com/clavia-auth/clavia-js-core)     | `@clavia-auth/core`   | Any JavaScript or TypeScript backend; the base of the others |
-| [clavia-js-next](https://github.com/clavia-auth/clavia-js-next)     | `@clavia-auth/next`   | Next.js App Router applications                              |
-| [clavia-js-effect](https://github.com/clavia-auth/clavia-js-effect) | `@clavia-auth/effect` | Effect applications                                          |
+| Repository                                                          | Package                  | For                                                          |
+| ------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------ |
+| [clavia-js-core](https://github.com/clavia-auth/clavia-js-core)     | `@clavia-auth/core`      | Any JavaScript or TypeScript backend; the base of the others |
+| [clavia-js-next](https://github.com/clavia-auth/clavia-js-next)     | `@clavia-auth/next`      | Next.js App Router applications                              |
+| [clavia-js-effect](https://github.com/clavia-auth/clavia-js-effect) | `@clavia-auth/effect`    | Effect applications                                          |
+| [clavia-php](https://github.com/clavia-auth/clavia-php)             | `clavia-auth/clavia-php` | PHP applications and APIs (PSR-7, PSR-15)                    |
 
 [Clavia](https://github.com/clavia-auth/clavia) is an open-source OAuth 2.1 / OpenID Connect authorization server.
 
