@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+A route's sign-in level and age no longer apply to a client acting as itself, which `AccessToken.machine` now
+names; and a helper for tests that makes a session's access token due. Tested against Clavia 0.6.1 and `edge`.
+The Management API client is unchanged, still generated from Clavia 0.6.1.
+
 ### Changed
 
 - **A route's `acr` and `maxAge` no longer apply to a client acting as itself.** That is a token whose `sub` is its
@@ -14,12 +20,6 @@ the Clavia release it is generated from and tested against.
   with a challenge it could never meet. Clavia's own Management API already lets it through
   (clavia-auth/clavia#268). Its audience and scopes are still checked, and a token with no `sub` is still held to
   the requirements. An API that wants a person on a route checks `token.sub !== null` itself.
-
-## [0.4.0] - 2026-11-29
-
-One addition, for tests: a helper that makes a session's access token due. Tested against Clavia 0.6.1 and
-`edge`, where the core's own end-to-end tests now use it. Nothing else changed; the Management API client is still
-generated from Clavia 0.6.1.
 
 ### Added
 
