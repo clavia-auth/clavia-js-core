@@ -45,11 +45,14 @@ and DPoP follow in their own slices.
   checked at start (`options.ts`; the core reads no environment, the adapters pass every option), the issuer on
   `oauth4webapi` (`provider.ts`: discovery cached, PAR, the code redeemed, the ID token's signature checked by
   its JWKS, userinfo, revocation, the end-session URL), sign-out (`sign-out.ts`: `POST` with the application's
-  `Origin` only, the session ended before anything else), cookies, return paths, and `SignInRefused`. Every failure of a sign-in is a
-  `SignInRefused`, and the issuer's `error_description` is never kept.
+  `Origin` only, the session ended before anything else), back-channel logout (`back-channel-logout.ts`, and
+  `logout-token.ts`: the logout token checked as Back-Channel Logout §2.6 says, its signature with `jose` since
+  oauth4webapi has no helper for it, its `jti` claimed once in the `ReplayCache` port), step-up (`step-up.ts`:
+  `StepUpRequired` read from an API's RFC 9470 challenge), cookies, return paths, and `SignInRefused`. Every
+  failure of a sign-in is a `SignInRefused`, and the issuer's `error_description` is never kept.
 - `src/urls.ts` holds what every entry point checks: https URLs (http to loopback only) and no browser.
 - `src/testing/` is `@clavia-auth/core/testing`: the store contracts (`SessionStoreContract`,
-  `AttemptStoreContract`), as cases any test runner runs, and `fakeProvider`, an OpenID Connect provider issuing
+  `AttemptStoreContract`, `ReplayCacheContract`), as cases any test runner runs, and `fakeProvider`, an OpenID Connect provider issuing
   real signed tokens and able to answer wrongly. Every store, the SDK's and an application's, passes the
   contracts. Every check of a sign-in is tested against the fake provider, its attack included.
 - `src/redis/` is `@clavia-auth/core/redis`: the Redis stores. The client is typed structurally (`RedisClient`,
@@ -65,8 +68,9 @@ and DPoP follow in their own slices.
   against clavia's stack (`test/e2e/README.md`), run by `npm run e2e`, not by `npm run check`.
 - `examples/core/` is an application on the core alone (Node.js's HTTP server, Redis), run with
   `node examples/core/server.ts` after `npm run build`. It imports the package by its name: `tsconfig.json`'s
-  `paths` checks it against `src`, Node.js runs it against `dist`. It is not published; the sign-in e2e test drives
-  it.
+  `paths` checks it against `src`, Node.js runs it against `dist`. It is not published; the e2e tests drive it. The
+  stack is started with `test/e2e/compose.override.yaml` merged in, so Clavia's containers reach the example's
+  back-channel logout URI on the host (`app.clavia.test`).
 - Releasing is `docs/RELEASING.md`: a tag publishes on npm with provenance.
 
 ## Rules
