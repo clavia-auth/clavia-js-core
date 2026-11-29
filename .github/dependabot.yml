@@ -21,3 +21,12 @@ updates:
         dependency-type: development
       production:
         dependency-type: production
+    ignore:
+      # TypeScript 7 is the native rewrite, which typescript-eslint does not support yet (it peers on < 6.1): moved by
+      # hand once it does.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # The types of the oldest Node.js the package supports (`engines`, 22.12): they move when it does, never ahead
+      # of it, or the types would offer what that Node.js lacks.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
