@@ -34,6 +34,38 @@ await clavia.users.update(user.id, { name: "Ada Lovelace" });
 - **Errors.** A refusal rejects with a `ManagementError`: the RFC 9457 problem document (`status`, `type`, `title`, `detail`, `errors[]` naming each field or parameter at fault), `retryAfter` (seconds) on a `429`, the `WWW-Authenticate` `challenge` of a refused token, and `_tag: "ManagementError"`. With no answer at all, `status` is `null`.
 - **Server-side only**: the client holds a secret, and refuses to be made in a browser. It runs wherever `fetch` does: Node.js 22.12 and later, Bun, Deno, workers.
 
+## Access token checks for an API
+
+`@clavia-auth/core/api` checks the access tokens an API is sent, for any server that speaks the Fetch API's `Request` (Hono, Bun, Deno, a Next.js route handler).
+
+```ts
+import { createVerifier, TokenRefused } from "@clavia-auth/core/api";
+import { redisReplayCache } from "@clavia-auth/core/redis";
+
+const verifier = createVerifier({
+  issuer: "https://auth.example.com",
+  audience: "https://reports.example.com", // the API's identifier at Clavia
+  url: "https://reports.example.com", // where callers reach it
+  replayCache: redisReplayCache(redis),
+  introspection: { clientId: "reports-api", clientSecret: process.env.REPORTS_API_SECRET! },
+});
+
+export async function GET(request: Request): Promise<Response> {
+  try {
+    const token = await verifier.verify(request, { scopes: ["read:reports"] });
+    return Response.json(await reportsFor(token.sub));
+  } catch (error) {
+    if (error instanceof TokenRefused) return error.response();
+    throw error;
+  }
+}
+```
+
+- **Tokens.** A JWT access token (RFC 9068) is verified locally: the issuer's key named by `kid`, used only with its own algorithm, `typ` `at+jwt`, `iss` exactly the issuer, `aud` this API, checked before any scope. Any other token (Clavia's are opaque unless the API takes JWTs) goes to introspection (RFC 7662), as the client `introspection` names; an answer is kept only with `cacheFor` (at most 60 s), since keeping it delays a revocation.
+- **DPoP.** A token bound to a key needs `Authorization: DPoP` and a proof for this request (RFC 9449 §7), naming the API's configured `url`, never what the request's `Host` says; each proof is accepted once, through `replayCache`. A bound token sent as `Bearer` is refused.
+- **Requirements.** `scopes` (refused with `403 insufficient_scope`), then `acr` and `maxAge` (refused with `401 insufficient_user_authentication`, RFC 9470, so the client sends the person through a step-up).
+- **Refusals.** `TokenRefused.response()` is the answer to send: its status, its `WWW-Authenticate` challenge naming the API's metadata, `Cache-Control: no-store`, never the token. `verifier.metadataRoute()` serves that metadata (RFC 9728).
+
 ## What comes next
 
 - **Discovery**: everything configured from the issuer's metadata (OpenID Connect Discovery, RFC 8414).

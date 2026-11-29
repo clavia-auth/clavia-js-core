@@ -7,6 +7,11 @@ Mailpit). Nothing is faked. CI runs them against the release `package.json` stat
 and against `edge` (`.github/workflows/e2e.yml`).
 
 - `management.test.ts`: the Management API client creates and lists a user.
+- `api.test.ts`: the example API of `examples/api`, run as its own processes, checks the tokens Clavia issues to
+  machine clients: a JWT access token, an opaque one by introspection (and refused once revoked), a DPoP-bound one
+  with its proof (and refused replayed, or sent as `Bearer`), a token for another API, a tampered one, a scope it
+  lacks, and no credentials at all. Its APIs and clients are registered through the Management API, and granted
+  from Clavia's shell (`docker compose … exec php php bin/clavia clients:grant`), the only way a grant is written.
 - `sign-in.test.ts`: the example application of `examples/core`, run as its own processes, driven by Chromium
   through Clavia's own pages. It signs in, refreshes an access token past its lifetime, makes one refresh for
   twenty calls at once across two processes (and the session survives), and signs out at Clavia.

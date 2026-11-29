@@ -30,6 +30,10 @@
       "types": "./dist/management/index.d.ts",
       "default": "./dist/management/index.js"
     },
+    "./api": {
+      "types": "./dist/api/index.d.ts",
+      "default": "./dist/api/index.js"
+    },
     "./redis": {
       "types": "./dist/redis/index.d.ts",
       "default": "./dist/redis/index.js"

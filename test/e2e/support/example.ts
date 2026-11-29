@@ -23,9 +23,17 @@ export function freePort(): Promise<number> {
   });
 }
 
-/** The example, as its own process: `node examples/core/server.ts`, ready once it says it listens. */
-export function startExample(env: Record<string, string>, port: number, url: string): Promise<Example> {
-  const child = spawn(process.execPath, ["examples/core/server.ts"], {
+/**
+ * An example, as its own process: `node examples/core/server.ts` by default, `examples/api/server.ts` for the API,
+ * ready once it says it listens.
+ */
+export function startExample(
+  env: Record<string, string>,
+  port: number,
+  url: string,
+  script = "examples/core/server.ts",
+): Promise<Example> {
+  const child = spawn(process.execPath, [script], {
     env: { ...process.env, ...env, PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   });

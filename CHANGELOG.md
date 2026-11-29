@@ -38,6 +38,18 @@ the Clavia release it is generated from and tested against.
   `null` without a session.
 - `fakeProvider` checks DPoP proofs at the pushed request, the token endpoint and userinfo, binds access tokens to
   their key, asks for a nonce once on request (`next.dpopNonce`), and can require proofs (`requireDpop`).
+- `@clavia-auth/core/api`, access token checks for an API that speaks `Request` (Hono, Bun, Deno, a Next.js route
+  handler): `createVerifier(…).verify(request, { scopes, acr, maxAge })`. A JWT access token (RFC 9068) is
+  verified locally, with the issuer's key named by `kid` and that key's own algorithm, `typ` `at+jwt`, `iss` exact
+  and `aud` before any scope; an opaque one (Clavia's default) by introspection (RFC 7662), kept only with
+  `cacheFor`. A DPoP-bound token (RFC 9449 §7) needs a proof for the API's configured URL, never the request's
+  `Host`, each proof accepted once through a `replayCache` (required). Credentials are read from the
+  `Authorization` header only.
+- `TokenRefused` (in the `ClaviaError` union), whose `response()` is the refusal to send: the status, the RFC 6750,
+  RFC 9449 or RFC 9470 challenge, and `Cache-Control: no-store`. `verifier.metadataRoute()` serves the API's RFC
+  9728 metadata, which every challenge names.
+- `fakeProvider().apiToken()` issues access tokens for an API, JWT or opaque, and the fake answers introspection;
+  `dpopProver()` in `@clavia-auth/core/testing` makes DPoP proofs, good and bad.
 
 ## [0.2.1] - 2026-11-29
 

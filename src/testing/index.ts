@@ -1,7 +1,7 @@
 /**
  * `@clavia-auth/core/testing`: what an application or an adapter tests its own code against: the contracts every
- * session store and attempt store must pass, and a fake OpenID Connect provider that issues real signed tokens
- * and can be told to answer wrongly.
+ * session store and attempt store must pass, a fake OpenID Connect provider that issues real signed tokens (access
+ * tokens for an API included) and can be told to answer wrongly, and DPoP proofs (`dpopProver`).
  *
  * @example
  * ```ts
@@ -24,7 +24,9 @@ export {
   SessionStoreContract,
   type StoreSubject,
 } from "./contracts.js";
+export { type DpopProofOptions, type DpopProver, dpopProver } from "./dpop.js";
 export {
+  type ApiTokenOptions,
   type FakeProvider,
   fakeProvider,
   type FakeProviderOptions,
