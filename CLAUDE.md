@@ -48,7 +48,9 @@ and DPoP follow in their own slices.
   `Origin` only, the session ended before anything else), back-channel logout (`back-channel-logout.ts`, and
   `logout-token.ts`: the logout token checked as Back-Channel Logout §2.6 says, its signature with `jose` since
   oauth4webapi has no helper for it, its `jti` claimed once in the `ReplayCache` port), step-up (`step-up.ts`:
-  `StepUpRequired` read from an API's RFC 9470 challenge), cookies, return paths, and `SignInRefused`. Every
+  `StepUpRequired` read from an API's RFC 9470 challenge), DPoP (`dpop.ts`: the session's ES256 key, made at
+  sign-in and sealed with the session; proofs by oauth4webapi's DPoP handles, kept per key with the nonces their
+  servers asked for; `clavia.fetch()` calls an API with them), cookies, return paths, and `SignInRefused`. Every
   failure of a sign-in is a `SignInRefused`, and the issuer's `error_description` is never kept.
 - `src/urls.ts` holds what every entry point checks: https URLs (http to loopback only) and no browser.
 - `src/testing/` is `@clavia-auth/core/testing`: the store contracts (`SessionStoreContract`,

@@ -1,6 +1,7 @@
 import * as oauth from "oauth4webapi";
 
 import type { Person, Session, SignInAttempt } from "../session/values.js";
+import { DpopHandles, withNonce } from "./dpop.js";
 import type { Settings } from "./options.js";
 import { SignInRefused } from "./refused.js";
 
@@ -41,6 +42,8 @@ export class Provider {
   #pending: Promise<oauth.AuthorizationServer> | null = null;
   /** The issuer's keys: fetched again on an unknown `kid` at most once a minute, and every five minutes. */
   readonly #jwks: oauth.JWKSCacheInput = {};
+  /** The sessions' DPoP handles, with the nonces their servers asked for. */
+  readonly #dpop = new DpopHandles();
 
   constructor(settings: Settings) {
     this.#settings = settings;
@@ -87,22 +90,30 @@ export class Provider {
       parameters.set("max_age", String(attempt.maxAge));
     }
     const url = new URL(authorizationEndpoint);
+    const dpop = await this.#handle(attempt.dpopKey);
     if (server.pushed_authorization_request_endpoint !== undefined) {
-      // RFC 9126: the parameters never reach the address bar.
-      const pushed = await this.#call(async () => {
-        const response = await oauth.pushedAuthorizationRequest(
-          server,
-          this.#client(),
-          this.#authentication(),
-          parameters,
-          this.#http(),
-        );
+      // RFC 9126: the parameters never reach the address bar. With DPoP, the pushed request carries a proof, which
+      // binds the code to the session's key (RFC 9449 §10.1).
+      const pushed = await this.#call(() =>
+        withNonce(dpop, async () => {
+          const response = await oauth.pushedAuthorizationRequest(
+            server,
+            this.#client(),
+            this.#authentication(),
+            parameters,
+            this.#withProof(dpop),
+          );
 
-        return oauth.processPushedAuthorizationResponse(server, this.#client(), response);
-      });
+          return oauth.processPushedAuthorizationResponse(server, this.#client(), response);
+        }),
+      );
       url.searchParams.set("client_id", this.#settings.clientId);
       url.searchParams.set("request_uri", pushed.request_uri);
     } else {
+      // Without a pushed request, the code is bound to the key by its thumbprint (RFC 9449 §10).
+      if (dpop !== undefined) {
+        parameters.set("dpop_jkt", await dpop.calculateThumbprint());
+      }
       for (const [name, value] of parameters) {
         url.searchParams.set(name, value);
       }
@@ -120,22 +131,27 @@ export class Provider {
     const server = await this.server();
     const client = this.#client();
     const parameters = this.#check(() => oauth.validateAuthResponse(server, client, callback, attempt.state));
+    const dpop = await this.#handle(attempt.dpopKey);
 
     return this.#call(async () => {
-      const response = await oauth.authorizationCodeGrantRequest(
-        server,
-        client,
-        this.#authentication(),
-        parameters,
-        this.#settings.redirectUri,
-        attempt.codeVerifier,
-        this.#http(),
-      );
-      const tokens = await oauth.processAuthorizationCodeResponse(server, client, response, {
-        expectedNonce: attempt.nonce,
-        requireIdToken: true,
-        // With max_age asked for, the ID token's auth_time must be that recent (OpenID Connect Core §3.1.3.7).
-        ...(typeof attempt.maxAge === "number" ? { maxAge: attempt.maxAge } : {}),
+      const { response, tokens } = await withNonce(dpop, async () => {
+        const answer = await oauth.authorizationCodeGrantRequest(
+          server,
+          client,
+          this.#authentication(),
+          parameters,
+          this.#settings.redirectUri,
+          attempt.codeVerifier,
+          this.#withProof(dpop),
+        );
+        const processed = await oauth.processAuthorizationCodeResponse(server, client, answer, {
+          expectedNonce: attempt.nonce,
+          requireIdToken: true,
+          // With max_age asked for, the ID token's auth_time must be that recent (OpenID Connect Core §3.1.3.7).
+          ...(typeof attempt.maxAge === "number" ? { maxAge: attempt.maxAge } : {}),
+        });
+
+        return { response: answer, tokens: processed };
       });
       await oauth.validateApplicationLevelSignature(server, response, {
         ...this.#http(),
@@ -145,11 +161,13 @@ export class Provider {
       if (claims === undefined || tokens.id_token === undefined) {
         throw new SignInRefused("provider_error");
       }
-      const userinfo = await oauth.processUserInfoResponse(
-        server,
-        client,
-        claims.sub,
-        await oauth.userInfoRequest(server, client, tokens.access_token, this.#http()),
+      const userinfo = await withNonce(dpop, async () =>
+        oauth.processUserInfoResponse(
+          server,
+          client,
+          claims.sub,
+          await oauth.userInfoRequest(server, client, tokens.access_token, this.#withProof(dpop)),
+        ),
       );
 
       return {
@@ -227,16 +245,20 @@ export class Provider {
     }
     const server = await this.server();
     const client = this.#client();
+    const dpop = await this.#handle(session.tokens.dpopKey);
     try {
       return await this.#call(async () => {
-        const response = await oauth.refreshTokenGrantRequest(
-          server,
-          client,
-          this.#authentication(),
-          refreshToken,
-          this.#http(),
-        );
-        const tokens = await oauth.processRefreshTokenResponse(server, client, response);
+        const { response, tokens } = await withNonce(dpop, async () => {
+          const answer = await oauth.refreshTokenGrantRequest(
+            server,
+            client,
+            this.#authentication(),
+            refreshToken,
+            this.#withProof(dpop),
+          );
+
+          return { response: answer, tokens: await oauth.processRefreshTokenResponse(server, client, answer) };
+        });
         const claims = oauth.getValidatedIdTokenClaims(tokens);
         if (tokens.id_token !== undefined) {
           await oauth.validateApplicationLevelSignature(server, response, {
@@ -262,6 +284,57 @@ export class Provider {
       }
       throw error;
     }
+  }
+
+  /**
+   * `request` sent to an API with `accessToken`: as `DPoP` with a fresh proof naming the token (`ath`) when the
+   * session has a key, retried once with the API's nonce when it asks for one (RFC 9449 §9); as `Bearer` otherwise.
+   * The API's answer comes back as it is, a refusal included. No redirect is followed, so the token never travels
+   * to another address.
+   */
+  async callApi(accessToken: string, dpopKey: JsonWebKey | null, request: Request): Promise<Response> {
+    const dpop = await this.#handle(dpopKey);
+    if (dpop === undefined) {
+      const headers = new Headers(request.headers);
+      headers.set("Authorization", `Bearer ${accessToken}`);
+
+      return this.#settings.fetch(new Request(request, { headers, redirect: "manual" }));
+    }
+    // Read once: a retry sends it again.
+    const body = request.body === null ? undefined : await request.arrayBuffer();
+    try {
+      return await withNonce(dpop, () =>
+        oauth.protectedResourceRequest(
+          accessToken,
+          request.method,
+          new URL(request.url),
+          new Headers(request.headers),
+          body,
+          {
+            ...this.#withProof(dpop),
+            // The body is what was read above, as fetch takes it.
+            [oauth.customFetch]: (url, options) => this.#settings.fetch(url, options as RequestInit),
+            signal: request.signal,
+          },
+        ),
+      );
+    } catch (error) {
+      // oauth4webapi throws on any challenge; past the nonce retry, the API's refusal is the application's to read.
+      if (error instanceof oauth.WWWAuthenticateChallengeError) {
+        return error.response;
+      }
+      throw error;
+    }
+  }
+
+  /** The DPoP handle of a session key, or `undefined` for a session without DPoP. */
+  async #handle(jwk: JsonWebKey | null): Promise<oauth.DPoPHandle | undefined> {
+    return jwk === null ? undefined : this.#dpop.handle(jwk, this.#client());
+  }
+
+  /** The HTTP options, with proofs made by `dpop` when there is one. */
+  #withProof(dpop: oauth.DPoPHandle | undefined) {
+    return { ...this.#http(), ...(dpop === undefined ? {} : { DPoP: dpop }) };
   }
 
   async #discover(): Promise<oauth.AuthorizationServer> {

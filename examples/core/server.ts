@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 
-import { createClavia, stepUpRequired } from "@clavia-auth/core";
+import { createClavia, isStepUpRequired } from "@clavia-auth/core";
 import { redisAttemptStore, redisReplayCache, redisSessionStore } from "@clavia-auth/core/redis";
 import { Redis } from "ioredis";
 
@@ -47,6 +47,8 @@ const clavia = createClavia({
   attempts: redisAttemptStore(redis),
   // Back-channel logout: each logout token accepted once, across every process.
   replayCache: redisReplayCache(redis),
+  // DPoP (RFC 9449), for a client registered with dpop_bound_access_tokens: CLAVIA_DPOP=1.
+  dpop: optional("CLAVIA_DPOP") === "1",
   fetch: stackFetch,
 });
 
@@ -80,19 +82,22 @@ async function route(request: Request): Promise<Response> {
     return Response.json(body, { headers: { "Cache-Control": "no-store" } });
   }
   if (url.pathname === "/api" && request.method === "GET" && api !== undefined) {
-    // An API call on the server, with the session's token. An API that asks for a stronger sign-in (RFC 9470)
-    // sends the person to sign in again at that level, and back here.
-    const token = await clavia.accessToken(request);
-    if (token === null) {
-      return Response.redirect(new URL("/auth/sign-in?return_to=/api", appUrl), 303);
-    }
-    const answer = await (stackFetch ?? fetch)(api, { headers: { Authorization: `Bearer ${token}` } });
-    const stepUp = stepUpRequired(answer);
-    if (stepUp !== null) {
-      return Response.redirect(new URL(stepUp.signInPath("/api"), appUrl), 303);
-    }
+    // An API call on the server, with the session's token: as Bearer, or as DPoP with a proof when CLAVIA_DPOP is
+    // on. An API that asks for a stronger sign-in (RFC 9470) sends the person to sign in again at that level, and
+    // back here.
+    try {
+      const answer = await clavia.fetch(request, api);
+      if (answer === null) {
+        return Response.redirect(new URL("/auth/sign-in?return_to=/api", appUrl), 303);
+      }
 
-    return page(`<p id="api">The API answered ${String(answer.status)}.</p>`);
+      return page(`<p id="api">The API answered ${String(answer.status)}.</p>`);
+    } catch (error) {
+      if (isStepUpRequired(error)) {
+        return Response.redirect(new URL(error.signInPath("/api"), appUrl), 303);
+      }
+      throw error;
+    }
   }
 
   return new Response("Not found.", { status: 404 });

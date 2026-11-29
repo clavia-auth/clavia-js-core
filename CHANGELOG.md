@@ -28,6 +28,16 @@ the Clavia release it is generated from and tested against.
   `max_age`, and the new session replaces the one the browser had.
 - `fakeProvider` mints logout tokens, good and bad, advertises `acr_values_supported`, and records the
   authorization requests it was sent.
+- DPoP (RFC 9449), with `dpop: true`, for a client registered with `dpop_bound_access_tokens`: every session gets
+  an ES256 key of its own, made at sign-in and sealed with the session, and the pushed request, the token endpoint
+  (sign-in and refresh) and userinfo carry a proof made with it, so the access token is bound to that key. A nonce
+  the issuer asks for (`use_dpop_nonce`) is sent from then on.
+- `clavia.fetch(request, input, init)`: calls an API with the session's access token, refreshed first when due, as
+  `DPoP` with a proof naming it when the session has a key (retried once with the API's nonce), as `Bearer`
+  otherwise. It follows no redirect, throws `StepUpRequired` when the API asks for a stronger sign-in, and is
+  `null` without a session.
+- `fakeProvider` checks DPoP proofs at the pushed request, the token endpoint and userinfo, binds access tokens to
+  their key, asks for a nonce once on request (`next.dpopNonce`), and can require proofs (`requireDpop`).
 
 ## [0.2.1] - 2026-11-29
 
