@@ -120,7 +120,7 @@ export async function dpopProver(options: { readonly clock?: Clock } = {}): Prom
   const foreign = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
   const exported = await crypto.subtle.exportKey("jwk", own.publicKey);
   const publicJwk: JsonWebKey = { kty: "EC", crv: exported.crv ?? "P-256", x: exported.x ?? "", y: exported.y ?? "" };
-  const jkt = await calculateJwkThumbprint(publicJwk as JWK);
+  const jkt = await calculateJwkThumbprint(publicJwk);
 
   return {
     jkt,
