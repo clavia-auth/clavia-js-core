@@ -7,6 +7,22 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
+The sign-in route passes a `login_hint` on to the issuer, and the keys that check a back-channel logout token are
+fetched again once they are an hour old. Generated from Clavia 0.6.1 and tested against it and `edge`. Nothing to
+change in an application.
+
+### Added
+
+- **`GET /auth/sign-in?login_hint=ada@example.com`** passes the address on to the issuer, whose sign-in page opens
+  with it filled in (OpenID Connect Core §3.1.2.1) (#61). It rides on the attempt, so it is sent whether the
+  authorization request is pushed (RFC 9126) or not, and never reaches the address bar when it is pushed. It is a
+  hint only: a value that is not an address of at most 254 characters is dropped and the sign-in goes on, and the
+  issuer still decides who signs in. `SignInAttempt.loginHint` is optional; an attempt sealed before this version
+  opens as it did. Clavia reads the parameter from its release after 0.6.1 (clavia-auth/clavia#298); 0.6.1
+  ignores it.
+
 ### Security
 
 - **Held keys check a back-channel logout token for an hour at most** (#58). Since 0.6.0 a logout token is checked
@@ -210,7 +226,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.3.0...v0.4.0
