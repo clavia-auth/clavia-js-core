@@ -6,6 +6,10 @@
 // (the discovery document last read, the keys that checked the ID tokens, the keys kept here), and only a `kid`
 // none of them knows fetches the keys, at most once a minute. An issuer may post the token and wait for the answer
 // before it answers anything else (the conformance suite does): a call to it from here would wait for ever.
+//
+// Held keys are used for at most an hour after the issuer gave them (#58), then fetched again: a key the issuer
+// withdrew must not verify logout tokens for as long as the process lives. A logout token can end sessions, never
+// open one, and an hour is enough for a logout to follow a sign-in.
 
 import { createLocalJWKSet, decodeProtectedHeader, errors, type JSONWebKeySet, jwtVerify } from "jose";
 
@@ -23,6 +27,8 @@ const IAT_WINDOW_SECONDS = 5 * 60;
 const REPLAY_TTL_SECONDS = 2 * IAT_WINDOW_SECONDS;
 /** The keys are fetched again on an unknown `kid`, at most once a minute. */
 const KEYS_REFETCH_MS = 60_000;
+/** Held keys check a logout token for at most an hour after they were fetched (#58). */
+const KEYS_KNOWN_MS = 60 * 60 * 1000;
 /** Whose sessions a logout token ends: every session of its `sid`, or of its `sub` when it names no `sid`. */
 export interface LogoutTarget {
   readonly sid: string | null;
@@ -33,10 +39,14 @@ export class LogoutTokens {
   readonly #settings: Settings;
   readonly #provider: Provider;
   readonly #replays: ReplayCache;
-  /** The keys this checks with: where they came from, and when they were last fetched from the issuer (or never). */
+  /**
+   * The keys this checks with: where they came from, when the issuer gave them (here or to check an ID token), and
+   * when this last fetched them (or never), which bounds how often an unknown `kid` calls the issuer.
+   */
   #keys: {
     readonly set: ReturnType<typeof createLocalJWKSet>;
     readonly source: JSONWebKeySet;
+    readonly receivedAt: number;
     readonly fetchedAt: number | null;
   } | null = null;
 
@@ -109,16 +119,23 @@ export class LogoutTokens {
 
   /**
    * The issuer's key for this token, by `kid` and the key's algorithm: from the keys already held, then from those
-   * that checked the ID tokens, and only then fetched, at most once a minute.
+   * that checked the ID tokens, and only then fetched, at most once a minute. Keys fetched an hour ago or more are not
+   * used: the ID tokens' keys when they are younger, or the issuer's fetched again.
    */
   async #key(
     header: Parameters<ReturnType<typeof createLocalJWKSet>>[0],
     signed: Parameters<ReturnType<typeof createLocalJWKSet>>[1],
   ) {
     const now = this.#settings.clock.now();
-    const known = this.#provider.knownKeys();
-    if (this.#keys === null) {
-      this.#keys = known === null ? this.#fetched(await this.#fetchKeys(), now) : this.#adopted(known);
+    const fresh = (keys: { readonly fetchedAt: number } | null) =>
+      keys !== null && now - keys.fetchedAt < KEYS_KNOWN_MS;
+    const provided = this.#provider.knownKeys();
+    const known = fresh(provided) ? provided : null;
+    if (this.#keys === null || now - this.#keys.receivedAt >= KEYS_KNOWN_MS) {
+      this.#keys =
+        known === null
+          ? this.#fetched(await this.#fetchKeys(), now)
+          : { ...this.#adopted(known), fetchedAt: this.#keys?.fetchedAt ?? null };
     }
     try {
       return await this.#keys.set(header, signed);
@@ -128,7 +145,7 @@ export class LogoutTokens {
       }
     }
     // The ID tokens' keys may be newer than these (a rotation seen at sign-in): no call to the issuer for them.
-    if (known !== null && known !== this.#keys.source) {
+    if (known !== null && known.jwks !== this.#keys.source) {
       this.#keys = { ...this.#adopted(known), fetchedAt: this.#keys.fetchedAt };
       try {
         return await this.#keys.set(header, signed);
@@ -147,12 +164,12 @@ export class LogoutTokens {
     return this.#keys.set(header, signed);
   }
 
-  #adopted(keys: JSONWebKeySet) {
-    return { set: createLocalJWKSet(keys), source: keys, fetchedAt: null };
+  #adopted(known: { readonly jwks: JSONWebKeySet; readonly fetchedAt: number }) {
+    return { set: createLocalJWKSet(known.jwks), source: known.jwks, receivedAt: known.fetchedAt, fetchedAt: null };
   }
 
   #fetched(keys: JSONWebKeySet, now: number) {
-    return { set: createLocalJWKSet(keys), source: keys, fetchedAt: now };
+    return { set: createLocalJWKSet(keys), source: keys, receivedAt: now, fetchedAt: now };
   }
 
   async #fetchKeys(): Promise<JSONWebKeySet> {

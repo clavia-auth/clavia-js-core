@@ -42,6 +42,11 @@ export class Provider {
   #pending: Promise<oauth.AuthorizationServer> | null = null;
   /** The issuer's keys: fetched again on an unknown `kid` at most once a minute, and every five minutes. */
   readonly #jwks: oauth.JWKSCacheInput = {};
+  /**
+   * When the keys in `#jwks` were fetched, on the core's clock: oauth4webapi dates them (`uat`) by the system clock,
+   * which the core's clock need not be, so the change of `uat` is what is watched.
+   */
+  #jwksFetched: { readonly uat: number; readonly at: number } | null = null;
   /** The sessions' DPoP handles, with the nonces their servers asked for. */
   readonly #dpop = new DpopHandles();
 
@@ -70,9 +75,29 @@ export class Provider {
     return this.#server?.metadata ?? null;
   }
 
-  /** The issuer's keys as last fetched to check an ID token, or `null` before the first. */
-  knownKeys(): oauth.JWKS | null {
-    return "jwks" in this.#jwks ? this.#jwks.jwks : null;
+  /**
+   * The issuer's keys as last fetched to check an ID token, and when they were fetched (milliseconds, the core's
+   * clock), or `null` before the first.
+   */
+  knownKeys(): { readonly jwks: oauth.JWKS; readonly fetchedAt: number } | null {
+    return "jwks" in this.#jwks && this.#jwksFetched !== null
+      ? { jwks: this.#jwks.jwks, fetchedAt: this.#jwksFetched.at }
+      : null;
+  }
+
+  /** Checks the ID token's signature against the issuer's keys, noting when they were fetched again. */
+  async #validateSignature(server: oauth.AuthorizationServer, response: Response): Promise<void> {
+    try {
+      await oauth.validateApplicationLevelSignature(server, response, {
+        ...this.#http(),
+        [oauth.jwksCache]: this.#jwks,
+      });
+    } finally {
+      const uat = "uat" in this.#jwks ? this.#jwks.uat : null;
+      if (uat !== null && uat !== this.#jwksFetched?.uat) {
+        this.#jwksFetched = { uat, at: this.#settings.clock.now() };
+      }
+    }
   }
 
   /** Where to send the browser for `attempt`: the authorization endpoint, with a pushed request when offered. */
@@ -166,10 +191,7 @@ export class Provider {
 
         return { response: answer, tokens: processed };
       });
-      await oauth.validateApplicationLevelSignature(server, response, {
-        ...this.#http(),
-        [oauth.jwksCache]: this.#jwks,
-      });
+      await this.#validateSignature(server, response);
       const claims = oauth.getValidatedIdTokenClaims(tokens);
       if (claims === undefined || tokens.id_token === undefined) {
         throw new SignInRefused("provider_error");
@@ -274,10 +296,7 @@ export class Provider {
         });
         const claims = oauth.getValidatedIdTokenClaims(tokens);
         if (tokens.id_token !== undefined) {
-          await oauth.validateApplicationLevelSignature(server, response, {
-            ...this.#http(),
-            [oauth.jwksCache]: this.#jwks,
-          });
+          await this.#validateSignature(server, response);
           if (claims?.sub !== session.person.sub) {
             throw new SignInRefused("provider_error");
           }

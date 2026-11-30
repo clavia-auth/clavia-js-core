@@ -7,6 +7,14 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Security
+
+- **Held keys check a back-channel logout token for an hour at most** (#58). Since 0.6.0 a logout token is checked
+  against the keys the core already holds, and those were never fetched again while every `kid` was known: in a
+  long-running process, a key the issuer withdrew kept verifying logout tokens. Keys fetched an hour ago or more are
+  now fetched again first, unless an ID token's keys are younger. A logout token can only end sessions, never open
+  one. The issuer may still be called while a logout token is checked, once an hour.
+
 ## [0.6.0] - 2026-11-30
 
 Checking a back-channel logout token no longer calls the issuer, and ID and logout tokens are held to the
