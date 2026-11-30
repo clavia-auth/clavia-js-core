@@ -141,6 +141,14 @@ describe("a sealed attempt", () => {
     expect(await openAttempt(keys, "state-2", sealed)).toBeNull();
   });
 
+  it("carries the step-up and the address hint it was made with, and opens without them", async () => {
+    const keys = await SessionKeys.from(key());
+    const asked = { ...ATTEMPT, acrValues: "urn:example:acr:mfa", maxAge: 0, loginHint: "ada@example.test" };
+
+    expect(await openAttempt(keys, "state-1", await sealAttempt(keys, asked))).toEqual(asked);
+    expect(await openAttempt(keys, "state-1", await sealAttempt(keys, ATTEMPT))).toEqual(ATTEMPT);
+  });
+
   it("is never taken for a session, nor a session for an attempt", async () => {
     const keys = await SessionKeys.from(key());
     const digest = await handleDigest(newHandle());

@@ -127,6 +127,10 @@ export class Provider {
     if (typeof attempt.maxAge === "number") {
       parameters.set("max_age", String(attempt.maxAge));
     }
+    // A hint for the issuer's sign-in page, which fills its address field with it (OpenID Connect Core §3.1.2.1).
+    if (typeof attempt.loginHint === "string") {
+      parameters.set("login_hint", attempt.loginHint);
+    }
     const url = new URL(authorizationEndpoint);
     const dpop = await this.#handle(attempt.dpopKey);
     if (server.pushed_authorization_request_endpoint !== undefined) {

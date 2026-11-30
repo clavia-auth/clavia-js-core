@@ -19,6 +19,12 @@ import { stepUpRequired } from "./step-up.js";
 /** How long a sign-in may take between the redirect and the callback, in seconds. */
 export const SIGN_IN_ATTEMPT_LIFETIME = 600;
 
+/**
+ * What a `login_hint` must look like to be passed on: one `@`, a dotted domain, no space. Deliberately loose —
+ * it decides nothing, it only keeps a value with nowhere to go out of an authorization request.
+ */
+const ADDRESS = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+
 /** The routes under `routes.base`, and the one method each answers. */
 const ROUTES: Readonly<Record<string, "GET" | "POST">> = {
   "sign-in": "GET",
@@ -47,6 +53,9 @@ export interface Clavia {
    * - `GET {base}/sign-in?acr_values=…&max_age=…` asks for a step-up (RFC 9470): `acr_values` is kept only when
    *   every value is one the issuer advertises (`acr_values_supported`), and the new session replaces the one the
    *   browser had. `StepUpRequired.signInPath()` builds the address.
+   * - `GET {base}/sign-in?login_hint=…` says which address the person will use, so the issuer's page opens with
+   *   it filled in (OpenID Connect Core §3.1.2.1). A hint and nothing else: an address of at most 254 characters
+   *   is passed on, anything else is dropped, and neither refuses the sign-in.
    *
    * Any other request answers `404` (`405` for another method on a route), so an application can mount
    * `handle` on `{base}/*` alone and leave everything else to its own routes.
@@ -218,6 +227,7 @@ export function createClavia(options: ClaviaOptions): Clavia {
         returnTo,
         acrValues: await advertised(url.searchParams.get("acr_values")),
         maxAge: maxAge === null ? null : Number(maxAge),
+        loginHint: usableHint(url.searchParams.get("login_hint")),
         // With DPoP, the session's key is made now: the pushed request and the code are bound to it.
         dpopKey: config.dpop ? await newDpopKey() : null,
       };
@@ -292,6 +302,17 @@ export function createClavia(options: ClaviaOptions): Clavia {
       }
       throw error;
     }
+  };
+
+  /**
+   * The `login_hint` asked for, kept only when this SDK could fill a field with it (design §5.1, step 1): an
+   * address, at most 254 characters — what SMTP carries (RFC 5321 §4.5.3.1.3). Anything else is dropped rather
+   * than refused: a hint never decides whether somebody signs in.
+   */
+  const usableHint = (asked: string | null): string | null => {
+    const hint = (asked ?? "").trim();
+
+    return hint !== "" && hint.length <= 254 && ADDRESS.test(hint) ? hint : null;
   };
 
   /** `acr_values` asked for, kept only when the issuer advertises every value (design §5.1, step 1). */
