@@ -15,6 +15,12 @@ import { clock } from "../support/fake-clavia.js";
 const APP = "https://app.example.test";
 const KEY = toBase64Url(new Uint8Array(32).fill(7));
 const ROUTE = `${APP}/auth/backchannel-logout`;
+/** How long held keys check a logout token (#58). */
+const HOUR = 60 * 60 * 1000;
+
+/** How many times the issuer's keys were fetched. */
+const keyFetches = (fake: Awaited<ReturnType<typeof fakeProvider>>) =>
+  fake.requests.filter((request) => request.url.pathname === "/.well-known/jwks.json").length;
 
 async function setUp(options: Partial<ClaviaOptions> = {}, provider: FakeProviderOptions = {}) {
   const time = clock(Date.now());
@@ -163,8 +169,8 @@ describe("back-channel logout", () => {
   it("checks a logout token with no call to the issuer once its keys are known, discovery past its max-age too", async () => {
     const { clavia, fake, signIn, logout, time } = await setUp();
     const session = await signIn();
-    // Discovery's max-age is long past: checking a logout token reads what the core already holds.
-    time.advance(25 * 60 * 60 * 1000);
+    // Discovery's max-age is past, and the keys are not an hour old: checking reads what the core already holds.
+    time.advance(HOUR - 1);
     const calls = fake.requests.length;
 
     expect((await logout()).status).toBe(200);
@@ -212,6 +218,33 @@ describe("back-channel logout", () => {
 
     expect((await logout()).status).toBe(200);
     expect((await logout({ signedWith: "other-algorithm" })).status).toBe(400);
+  });
+
+  it("fetches the keys again once those that checked the ID token are an hour old", async () => {
+    const { clavia, fake, signIn, logout, time } = await setUp();
+    const session = await signIn();
+    const fetched = keyFetches(fake);
+    // A key the issuer withdrew must not check logout tokens for as long as the process lives (#58).
+    time.advance(HOUR);
+
+    expect((await logout()).status).toBe(200);
+
+    expect(keyFetches(fake)).toBe(fetched + 1);
+    expect(await clavia.session(session())).toBeNull();
+  });
+
+  it("fetches the keys it kept again once they are an hour old, and not before", async () => {
+    const { fake, logout, time } = await setUp();
+    expect((await logout()).status).toBe(200);
+    const fetched = keyFetches(fake);
+
+    time.advance(HOUR - 1);
+    expect((await logout()).status).toBe(200);
+    expect(keyFetches(fake)).toBe(fetched);
+
+    time.advance(1);
+    expect((await logout()).status).toBe(200);
+    expect(keyFetches(fake)).toBe(fetched + 1);
   });
 
   it("still fetches the keys when a logout token is the first thing it checks", async () => {
