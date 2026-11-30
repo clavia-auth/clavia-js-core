@@ -58,6 +58,11 @@ export interface SignInAttempt {
   readonly acrValues: string | null;
   /** The `max_age` asked for, in seconds (OpenID Connect Core §3.1.2.1), or `null`; absent before 0.3. */
   readonly maxAge?: number | null;
+  /**
+   * The address the sign-in suggests the person will use (`login_hint`, OpenID Connect Core §3.1.2.1), or
+   * `null`; absent before 0.4. A hint for the issuer's pages, and nothing this SDK reads back.
+   */
+  readonly loginHint?: string | null;
   /** The DPoP key made for this sign-in, when DPoP is on; otherwise `null`. */
   readonly dpopKey: JsonWebKey | null;
 }
