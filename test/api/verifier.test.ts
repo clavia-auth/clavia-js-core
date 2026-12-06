@@ -1,3 +1,4 @@
+import { calculateJwkThumbprint } from "jose";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -8,7 +9,15 @@ import {
   type VerifyOptions,
 } from "../../src/api/index.js";
 import { isClaviaError, memoryReplayCache } from "../../src/index.js";
-import { dpopProver, fakeProvider, type FakeProviderOptions } from "../../src/testing/index.js";
+import { keyFits, sha256 } from "../../src/api/dpop.js";
+import { toBase64Url, utf8 } from "../../src/encoding.js";
+import {
+  type DpopProofOptions,
+  type DpopProver,
+  dpopProver,
+  fakeProvider,
+  type FakeProviderOptions,
+} from "../../src/testing/index.js";
 import { clock } from "../support/fake-clavia.js";
 
 const API = "https://api.example.test";
@@ -602,5 +611,135 @@ describe("the metadata route (RFC 9728)", () => {
     const { verifier } = await setUp({ audience: `${API}/reports/`, url: `${API}/reports` });
 
     expect(verifier.metadataUrl).toBe(`${API}/.well-known/oauth-protected-resource/reports`);
+  });
+});
+
+describe("a DPoP proof by an Ed25519 key (RFC 9864)", () => {
+  /** A token bound to `prover`'s key, and a request carrying it with `prover`'s proof, tampered as asked. */
+  const request = async (
+    setup: Awaited<ReturnType<typeof setUp>>,
+    prover: DpopProver,
+    tampering: Partial<DpopProofOptions> = {},
+  ) => {
+    const token = await setup.fake.apiToken({ jkt: prover.jkt, scope: "read:reports" });
+    const proof = await prover.proof({ method: "GET", url: `${API}/reports`, accessToken: token, ...tampering });
+
+    return new Request(`${API}/reports`, { headers: { Authorization: `DPoP ${token}`, DPoP: proof } });
+  };
+
+  it.each(["Ed25519", "EdDSA"] as const)("is accepted under %s", async (algorithm) => {
+    const setup = await setUp();
+    const prover = await dpopProver({ clock: setup.time, algorithm });
+
+    const accepted = await setup.verifier.verify(await request(setup, prover), { scopes: ["read:reports"] });
+
+    expect(accepted.jkt).toBe(prover.jkt);
+  });
+
+  it.each([
+    ["Ed25519", "EdDSA"],
+    ["EdDSA", "Ed25519"],
+  ] as const)(
+    "binds the key, not the name: a token bound under %s takes the same key's %s proof",
+    async (bound, used) => {
+      const setup = await setUp();
+      const prover = await dpopProver({ clock: setup.time, algorithm: bound });
+
+      const accepted = await setup.verifier.verify(await request(setup, prover, { header: { alg: used } }));
+
+      expect(accepted.jkt).toBe(prover.jkt);
+    },
+  );
+
+  it("is accepted when the key names the header's algorithm", async () => {
+    const setup = await setUp();
+    const prover = await dpopProver({ clock: setup.time, algorithm: "Ed25519" });
+
+    const accepted = await setup.verifier.verify(
+      await request(setup, prover, { header: { jwk: { ...prover.publicJwk, alg: "Ed25519" } } }),
+    );
+
+    expect(accepted.jkt).toBe(prover.jkt);
+  });
+
+  it.each([
+    ["Ed25519", "EdDSA"],
+    ["EdDSA", "Ed25519"],
+  ] as const)("is refused under %s by a key declared for %s (RFC 9864 §7)", async (header, declared) => {
+    const setup = await setUp();
+    const prover = await dpopProver({ clock: setup.time, algorithm: header });
+
+    const { error, challenge } = await refused(
+      setup.verifier,
+      await request(setup, prover, { header: { jwk: { ...prover.publicJwk, alg: declared } } }),
+    );
+
+    expect(error.reason).toBe("invalid_dpop_proof");
+    expect(challenge).toContain('algs="ES256 ES384 ES512 Ed25519 EdDSA ');
+  });
+
+  it.each(["Ed25519", "EdDSA"])("is refused under %s with a P-256 key", async (alg) => {
+    const setup = await setUp();
+    const prover = await dpopProver({ clock: setup.time });
+
+    const { error } = await refused(setup.verifier, await request(setup, prover, { header: { alg } }));
+
+    expect(error.reason).toBe("invalid_dpop_proof");
+  });
+
+  it.each(["Ed25519", "EdDSA"])("is refused under %s with a key named for X25519", async (alg) => {
+    const setup = await setUp();
+    const prover = await dpopProver({ clock: setup.time, algorithm: "Ed25519" });
+
+    const { error } = await refused(
+      setup.verifier,
+      await request(setup, prover, { header: { alg, jwk: { ...prover.publicJwk, crv: "X25519" } } }),
+    );
+
+    expect(error.reason).toBe("invalid_dpop_proof");
+  });
+
+  it.each(["Ed25519", "EdDSA"])("is refused under %s, signed by an Ed448 key", async (alg) => {
+    const setup = await setUp();
+    const { publicKey, privateKey } = (await crypto.subtle.generateKey({ name: "Ed448" }, true, [
+      "sign",
+      "verify",
+    ])) as CryptoKeyPair;
+    const exported = await crypto.subtle.exportKey("jwk", publicKey);
+    const jwk = { kty: "OKP", crv: "Ed448", x: exported.x ?? "" };
+    const jkt = await calculateJwkThumbprint(jwk);
+    const token = await setup.fake.apiToken({ jkt });
+    const encode = (value: unknown) => toBase64Url(utf8.encode(JSON.stringify(value)));
+    const input = `${encode({ typ: "dpop+jwt", alg, jwk })}.${encode({
+      jti: "ed448-proof",
+      htm: "GET",
+      htu: `${API}/reports`,
+      iat: Math.floor(setup.time.now() / 1000),
+      ath: await sha256(token),
+    })}`;
+    const signature = await crypto.subtle.sign({ name: "Ed448" }, privateKey, utf8.encode(input));
+    const proof = `${input}.${toBase64Url(new Uint8Array(signature))}`;
+
+    const { error } = await refused(
+      setup.verifier,
+      new Request(`${API}/reports`, { headers: { Authorization: `DPoP ${token}`, DPoP: proof } }),
+    );
+
+    expect(error.reason).toBe("invalid_dpop_proof");
+  });
+
+  it("is checked by the SDK itself, not by jose alone: the key's alg, and the curve of an Edwards name", () => {
+    const ed25519 = { kty: "OKP", crv: "Ed25519", x: "x" };
+
+    expect(keyFits("Ed25519", ed25519)).toBe(true);
+    expect(keyFits("EdDSA", ed25519)).toBe(true);
+    expect(keyFits("Ed25519", { ...ed25519, alg: "Ed25519" })).toBe(true);
+    expect(keyFits("Ed25519", { ...ed25519, alg: "EdDSA" })).toBe(false);
+    expect(keyFits("EdDSA", { ...ed25519, alg: "Ed25519" })).toBe(false);
+    expect(keyFits("EdDSA", { kty: "OKP", crv: "Ed448" })).toBe(false);
+    expect(keyFits("Ed25519", { kty: "OKP", crv: "X25519" })).toBe(false);
+    expect(keyFits("EdDSA", { kty: "EC", crv: "P-256" })).toBe(false);
+    expect(keyFits("ES256", { kty: "EC", crv: "P-256", alg: "RS256" })).toBe(false);
+    expect(keyFits(undefined, ed25519)).toBe(false);
   });
 });

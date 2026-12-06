@@ -7,6 +7,21 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **`dpopProver({ algorithm: "Ed25519" })`** in `@clavia-auth/core/testing` (#66): proofs by an Ed25519 key, named
+  `Ed25519` (RFC 9864 §2.2), or `EdDSA` with `algorithm: "EdDSA"` or a proof's `header: { alg: "EdDSA" }`. ES256
+  stays the default.
+
+### Changed
+
+- **The API's DPoP check holds an Ed25519 key to its name itself** (#66), beside `jose`'s own checks: a key in the
+  proof's header that names an `alg` must name the header's (RFC 9864 §7), so a key declared `EdDSA` is refused
+  under `Ed25519`, and the reverse; and both names mean an `OKP` key on `Ed25519`, never Ed448 or X25519. A proof
+  under either name, from the same key, uses the same bound token. Proved against Clavia's `edge`, which accepts
+  `Ed25519` proofs from its release after 0.6.1 (clavia-auth/clavia#279). The challenge's `algs` lists `Ed25519`
+  before `EdDSA`. The application's own key stays ES256.
+
 ## [0.7.0] - 2026-11-30
 
 The sign-in route passes a `login_hint` on to the issuer, and the keys that check a back-channel logout token are

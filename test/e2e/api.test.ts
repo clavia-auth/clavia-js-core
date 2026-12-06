@@ -226,6 +226,43 @@ describe("@clavia-auth/core/api, on Clavia's stack", () => {
     expect(asBearer.headers.get("WWW-Authenticate")).toMatch(/^DPoP error="invalid_token"/);
   });
 
+  it("accepts a token bound by an Ed25519 proof under Ed25519, and under EdDSA from the same key", async (test) => {
+    const discovery = (await (await stackFetch(`${ISSUER}/.well-known/openid-configuration`)).json()) as {
+      dpop_signing_alg_values_supported?: string[];
+    };
+    if (!(discovery.dpop_signing_alg_values_supported ?? []).includes("Ed25519")) {
+      // Clavia accepts Ed25519 proofs from its release after 0.6.1 (clavia-auth/clavia#279): edge must, an older one
+      // is skipped.
+      expect(process.env.CLAVIA_E2E_IMAGE ?? "", "edge advertises Ed25519 for DPoP proofs").not.toMatch(/:edge$/);
+      test.skip();
+    }
+    const edwards = await dpopProver({ algorithm: "Ed25519" });
+    const bound = await token(dpopMachine, jwtApi, edwards);
+
+    for (const alg of ["Ed25519", "EdDSA"]) {
+      const proof = await edwards.proof({
+        method: "GET",
+        url: `${jwtUrl}/reports`,
+        accessToken: bound,
+        header: { alg },
+      });
+      const answer = await call(jwtUrl, `DPoP ${bound}`, { DPoP: proof });
+      expect(answer.status, alg).toBe(200);
+      expect(await answer.json()).toMatchObject({ clientId: dpopMachine.clientId, bound: true });
+    }
+
+    // Declared for one name, the key is refused under the other (RFC 9864 §7).
+    const declared = await edwards.proof({
+      method: "GET",
+      url: `${jwtUrl}/reports`,
+      accessToken: bound,
+      header: { alg: "EdDSA", jwk: { ...edwards.publicJwk, alg: "Ed25519" } },
+    });
+    const refused = await call(jwtUrl, `DPoP ${bound}`, { DPoP: declared });
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("WWW-Authenticate")).toMatch(/^DPoP error="invalid_dpop_proof"/);
+  });
+
   it("refuses a token for another API, and a tampered one", async () => {
     const forOther = await call(jwtUrl, `Bearer ${await token(machine, opaqueApi)}`);
     expect(forOther.status).toBe(401);

@@ -13,13 +13,17 @@ const DEFAULT_DISCOVERY_MS = 60 * 60 * 1000;
 const KEYS_REFETCH_MS = 60_000;
 const KEYS_MAX_AGE_MS = 5 * 60_000;
 
-/** The signature algorithms an access token or a proof may use: a key pair always, never `none` or a shared secret. */
+/**
+ * The signature algorithms an access token or a proof may use: a key pair always, never `none` or a shared secret.
+ * `Ed25519` (RFC 9864 §2.2) before `EdDSA`, which RFC 9864 §4.1.2 deprecates: the challenge's `algs` lists them in
+ * this order, so a client taking the first Edwards name it knows takes the new one.
+ */
 export const ALGORITHMS: readonly string[] = [
   "ES256",
   "ES384",
   "ES512",
-  "EdDSA",
   "Ed25519",
+  "EdDSA",
   "PS256",
   "PS384",
   "PS512",

@@ -126,7 +126,7 @@ export async function GET(request: Request): Promise<Response> {
 ```
 
 - **Tokens.** A JWT access token (RFC 9068) is verified locally: the issuer's key named by `kid`, used only with its own algorithm, `typ` `at+jwt`, `iss` exactly the issuer, `aud` this API, checked before any scope. Any other token (Clavia's are opaque unless the API takes JWTs) goes to introspection (RFC 7662), as the client `introspection` names; an answer is kept only with `cacheFor` (at most 60 s), since keeping it delays a revocation.
-- **DPoP.** A token bound to a key needs `Authorization: DPoP` and a proof for this request (RFC 9449 §7), naming the API's configured `url`, never what the request's `Host` says; each proof is accepted once, through `replayCache`. A bound token sent as `Bearer` is refused.
+- **DPoP.** A token bound to a key needs `Authorization: DPoP` and a proof for this request (RFC 9449 §7), naming the API's configured `url`, never what the request's `Host` says; each proof is accepted once, through `replayCache`. A bound token sent as `Bearer` is refused. An Ed25519 key's proof is accepted under `Ed25519` (RFC 9864) and under `EdDSA`, the name RFC 9864 deprecates, with the same token, since the binding is the key's thumbprint; a key whose own `alg` names the other one is refused, and either name means an Ed25519 key, never Ed448.
 - **Requirements.** `scopes` (refused with `403 insufficient_scope`), then `acr` and `maxAge` (refused with `401 insufficient_user_authentication`, RFC 9470, so the client sends the person through a step-up). A client acting as itself, whose `sub` is its `client_id` (`token.machine`), has no person to step up: `acr` and `maxAge` don't apply to it, and its scopes still do. A token with no `sub` is held to them.
 - **Refusals.** `TokenRefused.response()` is the answer to send: its status, its `WWW-Authenticate` challenge naming the API's metadata, `Cache-Control: no-store`, never the token. `verifier.metadataRoute()` serves that metadata (RFC 9728).
 
@@ -136,7 +136,7 @@ export async function GET(request: Request): Promise<Response> {
 
 - `SessionStoreContract`, `AttemptStoreContract` and `ReplayCacheContract`: the cases an application's own store must pass, for any test runner (`for (const c of SessionStoreContract) it(c.name, () => c.run({ store, elapse }))`).
 - `fakeProvider()`: an OpenID Connect provider answering through the `fetch` option, with real signed tokens, refreshes, revocation, DPoP and introspection, and told to answer wrongly once for the attack tests.
-- `dpopProver()`: DPoP proofs, good and bad, for an API's tests.
+- `dpopProver()`: DPoP proofs, good and bad, for an API's tests; ES256 by default, `dpopProver({ algorithm: "Ed25519" })` for an Ed25519 key, whose proof `header: { alg: "EdDSA" }` names it the older way.
 - `expireAccessToken({ sessions, sessionKey, handle })`: makes a session's access token due, so the next `accessToken()` refreshes against a real issuer. Tests only: it holds the session key.
 
 ## Conformance
