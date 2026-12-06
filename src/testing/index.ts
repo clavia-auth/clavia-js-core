@@ -25,7 +25,7 @@ export {
   SessionStoreContract,
   type StoreSubject,
 } from "./contracts.js";
-export { type DpopProofOptions, type DpopProver, dpopProver } from "./dpop.js";
+export { type DpopProofOptions, type DpopProver, type DpopProverAlgorithm, dpopProver } from "./dpop.js";
 export { expireAccessToken, type ExpireAccessTokenOptions } from "./expire-access-token.js";
 export {
   type ApiTokenOptions,

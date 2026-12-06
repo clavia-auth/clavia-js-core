@@ -86,8 +86,16 @@ export interface DpopProofOptions {
   readonly signedWith?: "own" | "foreign";
 }
 
+/**
+ * The algorithm of a prover's key, as its proofs name it: `ES256` (a P-256 key), or `Ed25519` or `EdDSA` (an Ed25519
+ * key either way: RFC 9864 §2.2 names it `Ed25519`, and deprecates RFC 8037's `EdDSA`, still accepted beside it).
+ */
+export type DpopProverAlgorithm = "ES256" | "Ed25519" | "EdDSA";
+
 /** A client's DPoP key, and the proofs it signs. */
 export interface DpopProver {
+  /** The algorithm its proofs name, unless a proof's `header.alg` says another. */
+  readonly algorithm: DpopProverAlgorithm;
   /** The key's thumbprint (RFC 7638), which a token bound to it carries as `cnf.jkt`. */
   readonly jkt: string;
   /** The public key, as a proof's header carries it. */
@@ -97,8 +105,10 @@ export interface DpopProver {
 }
 
 /**
- * A DPoP key for tests: an ES256 key pair, its thumbprint, and proofs signed with it. Give its `jkt` to
- * `fakeProvider().apiToken({ jkt })` for a token bound to it.
+ * A DPoP key for tests: a key pair (ES256 by default; `algorithm: "Ed25519"` or `"EdDSA"` for an Ed25519 key), its
+ * thumbprint, and proofs signed with it. Give its `jkt` to `fakeProvider().apiToken({ jkt })` for a token bound to
+ * it. The signature is the key's: an Ed25519 prover's proof given `header: { alg: "EdDSA" }` is the same key's
+ * proof under the other name, and its thumbprint, over `crv`, `kty` and `x` only (RFC 7638 §3.2), is the same.
  *
  * @example
  * ```ts
@@ -112,24 +122,36 @@ export interface DpopProver {
  *     DPoP: await prover.proof({ method: "GET", url: "https://api.example.test/reports", accessToken: token }),
  *   },
  * });
+ *
+ * const edwards = await dpopProver({ algorithm: "Ed25519" });
+ * const proof = await edwards.proof({ method: "GET", url, accessToken: token, header: { alg: "EdDSA" } });
  * ```
  */
-export async function dpopProver(options: { readonly clock?: Clock } = {}): Promise<DpopProver> {
+export async function dpopProver(
+  options: { readonly clock?: Clock; readonly algorithm?: DpopProverAlgorithm } = {},
+): Promise<DpopProver> {
   const clock = options.clock ?? systemClock;
-  const own = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-  const foreign = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const algorithm = options.algorithm ?? "ES256";
+  const edwards = algorithm !== "ES256";
+  const keyAlgorithm = edwards ? { name: "Ed25519" } : { name: "ECDSA", namedCurve: "P-256" };
+  const signAlgorithm = edwards ? { name: "Ed25519" } : { name: "ECDSA", hash: "SHA-256" };
+  const own = (await crypto.subtle.generateKey(keyAlgorithm, true, ["sign", "verify"])) as CryptoKeyPair;
+  const foreign = (await crypto.subtle.generateKey(keyAlgorithm, false, ["sign", "verify"])) as CryptoKeyPair;
   const exported = await crypto.subtle.exportKey("jwk", own.publicKey);
-  const publicJwk: JsonWebKey = { kty: "EC", crv: exported.crv ?? "P-256", x: exported.x ?? "", y: exported.y ?? "" };
+  const publicJwk: JsonWebKey = edwards
+    ? { kty: "OKP", crv: "Ed25519", x: exported.x ?? "" }
+    : { kty: "EC", crv: exported.crv ?? "P-256", x: exported.x ?? "", y: exported.y ?? "" };
   const jkt = await calculateJwkThumbprint(publicJwk);
 
   return {
+    algorithm,
     jkt,
     publicJwk,
     async proof(proofOptions) {
       const url = new URL(proofOptions.url);
       const header: Record<string, unknown> = {
         typ: "dpop+jwt",
-        alg: "ES256",
+        alg: algorithm,
         jwk: publicJwk,
         ...proofOptions.header,
       };
@@ -144,7 +166,7 @@ export async function dpopProver(options: { readonly clock?: Clock } = {}): Prom
       const encode = (value: unknown) => toBase64Url(utf8.encode(JSON.stringify(value)));
       const input = `${encode(header)}.${encode(claims)}`;
       const key = proofOptions.signedWith === "foreign" ? foreign.privateKey : own.privateKey;
-      const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(input));
+      const signature = await crypto.subtle.sign(signAlgorithm, key, utf8.encode(input));
 
       return `${input}.${toBase64Url(new Uint8Array(signature))}`;
     },

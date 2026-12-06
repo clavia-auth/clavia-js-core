@@ -42,7 +42,7 @@ export async function proofHolds(check: ProofCheck): Promise<boolean> {
   }
   const jwk = header.jwk;
   // §4.3 checks 5 and 6: a public key in the header; a private part is never accepted.
-  if (typeof jwk !== "object" || "d" in jwk || jwk.kty === "oct") {
+  if (typeof jwk !== "object" || "d" in jwk || jwk.kty === "oct" || !keyFits(header.alg, jwk)) {
     return false;
   }
   const now = check.clock.now();
@@ -78,6 +78,23 @@ export async function proofHolds(check: ProofCheck): Promise<boolean> {
   const ttl = 2 * (PROOF_WINDOW_SECONDS + check.leeway);
 
   return check.replays.claim(`dpop:${check.jkt}:${await sha256(jti)}`, ttl);
+}
+
+/**
+ * Whether the header's key is one `alg` may be verified with, checked here and not left to `jose` alone: a key that
+ * names an `alg` names the header's (RFC 7517 §4.4; RFC 9864 §7), so an `Ed25519` proof by a key declared `EdDSA` is
+ * refused, and the reverse; and `Ed25519` and `EdDSA` both mean an `OKP` key on `Ed25519` (RFC 9864 §2.2, RFC 8037
+ * §2), never Ed448 or X25519. A key without `alg` serves either name: its thumbprint, the binding, has no `alg`.
+ */
+export function keyFits(
+  alg: string | undefined,
+  jwk: { readonly kty?: string; readonly crv?: string; readonly alg?: string },
+) {
+  if (alg === undefined || (jwk.alg !== undefined && jwk.alg !== alg)) {
+    return false;
+  }
+
+  return alg === "Ed25519" || alg === "EdDSA" ? jwk.kty === "OKP" && jwk.crv === "Ed25519" : true;
 }
 
 /** `htu` against the expected URL, without query or fragment (RFC 9449 §4.3 check 9), both normalised. */
