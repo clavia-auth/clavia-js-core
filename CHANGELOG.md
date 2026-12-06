@@ -7,7 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
-Generated from Clavia 0.7.0 and tested against it and `edge`.
+## [0.8.0] - 2026-12-06
+
+The Management client follows Clavia 0.7.0: passkey policies, the passkey offer, and openly registered clients. An
+API's DPoP check accepts `Ed25519` proofs, proved against Clavia, and the testing helper makes them. Generated from
+Clavia 0.7.0 and tested against it and `edge`. Nothing to change in an application, unless a `switch` names every
+`mfa_policy` value or audit event type (see Added).
 
 ### Added
 
@@ -249,7 +254,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.4.0...v0.5.0
