@@ -65,7 +65,7 @@ With `dpop: true`, for a client registered with `dpop_bound_access_tokens`, ever
 
 ## The Management API
 
-`@clavia-auth/core/management` is a typed client for Clavia's Management API, generated from the OpenAPI document of a stated Clavia release (0.6.1 today, `CONTRACT_RELEASE`), acting as a machine with its own access token by the client credentials grant, or as the person signed in.
+`@clavia-auth/core/management` is a typed client for Clavia's Management API, generated from the OpenAPI document of a stated Clavia release (0.7.0 today, `CONTRACT_RELEASE`), acting as a machine with its own access token by the client credentials grant, or as the person signed in.
 
 ```ts
 import { createManagementClient, ManagementError } from "@clavia-auth/core/management";

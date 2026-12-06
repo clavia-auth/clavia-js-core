@@ -7,7 +7,16 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+Generated from Clavia 0.7.0 and tested against it and `edge`.
+
 ### Added
+
+- **The Management API of Clavia 0.7.0** (#65): `mfa_policy` takes `phishing_resistant` (only a sign-in with a
+  passkey), on applications and APIs; `offer_passkeys` on a pool and on the `email` connection;
+  `user.password_removed` among the audit event types; a client's `registration.access` (`protected` or `open`)
+  and the clients list's `registration` filter; and an API's `allow_openly_registered_clients`. No method is
+  removed or renamed. A `switch` over `mfa_policy` or an audit event type that names every value has one more
+  to handle.
 
 - **`dpopProver({ algorithm: "Ed25519" })`** in `@clavia-auth/core/testing` (#66): proofs by an Ed25519 key, named
   `Ed25519` (RFC 9864 §2.2), or `EdDSA` with `algorithm: "EdDSA"` or a proof's `header: { alg: "EdDSA" }`. ES256
@@ -18,9 +27,8 @@ the Clavia release it is generated from and tested against.
 - **The API's DPoP check holds an Ed25519 key to its name itself** (#66), beside `jose`'s own checks: a key in the
   proof's header that names an `alg` must name the header's (RFC 9864 §7), so a key declared `EdDSA` is refused
   under `Ed25519`, and the reverse; and both names mean an `OKP` key on `Ed25519`, never Ed448 or X25519. A proof
-  under either name, from the same key, uses the same bound token. Proved against Clavia's `edge`, which accepts
-  `Ed25519` proofs from its release after 0.6.1 (clavia-auth/clavia#279). The challenge's `algs` lists `Ed25519`
-  before `EdDSA`. The application's own key stays ES256.
+  under either name, from the same key, uses the same bound token. Proved end to end against Clavia 0.7.0, which accepts
+  `Ed25519` proofs (clavia-auth/clavia#279). The challenge's `algs` lists `Ed25519` before `EdDSA`. The application's own key stays ES256.
 
 ## [0.7.0] - 2026-11-30
 

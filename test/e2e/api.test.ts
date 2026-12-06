@@ -231,8 +231,7 @@ describe("@clavia-auth/core/api, on Clavia's stack", () => {
       dpop_signing_alg_values_supported?: string[];
     };
     if (!(discovery.dpop_signing_alg_values_supported ?? []).includes("Ed25519")) {
-      // Clavia accepts Ed25519 proofs from its release after 0.6.1 (clavia-auth/clavia#279): edge must, an older one
-      // is skipped.
+      // Clavia accepts Ed25519 proofs from 0.7.0 (clavia-auth/clavia#279): edge must, an older release is skipped.
       expect(process.env.CLAVIA_E2E_IMAGE ?? "", "edge advertises Ed25519 for DPoP proofs").not.toMatch(/:edge$/);
       test.skip();
     }
