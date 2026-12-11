@@ -26,9 +26,11 @@ info:
     **Secrets appear once.** A password is never returned; a client secret only in the
     response that creates or rotates it.
 
-    There is no endpoint that grants a client access to an API: a scope that could write
-    client grants would be the scope that grants every other scope. Grants are written
-    from the shell (`clavia clients:grant`).
+    **Client grants are written here by a person only, never on a system API.** A scope that
+    let a machine write them would be the scope that grants every other scope, so a machine
+    client's own token writes none, whatever its scopes. A grant on a system API (this API, the
+    Authorization API) administers the deployment, and is written from the shell
+    (`clavia clients:grant`).
 
     **Versions.** `info.version` is the version of this API, `1`, the `v1` of its paths. Additions
     (an operation, an optional field, a value) never change it; a change that would break a client
@@ -1150,6 +1152,114 @@ paths:
         '422':
           $ref: '#/components/responses/Unprocessable'
 
+  /api/v1/clients/{client_id}/grants:
+    parameters:
+      - $ref: '#/components/parameters/ClientId'
+    get:
+      tags: [clients]
+      operationId: listClientGrants
+      summary: List a client's grants
+      description: |
+        What a machine client may ask each API for, as itself (the client credentials grant),
+        oldest first: one grant per API, system APIs included. A client that no longer uses
+        client credentials keeps its grants, unused, and they are listed.
+      security:
+        - managementToken: [read:client_grants]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: One page of client grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientGrantPage'
+              examples:
+                ClientGrantPage:
+                  $ref: '#/components/examples/ClientGrantPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/clients/{client_id}/grants/{resource_server_id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientId'
+      - $ref: '#/components/parameters/ResourceServerId'
+    put:
+      tags: [clients]
+      operationId: setClientGrant
+      summary: Set a client grant
+      description: |
+        Set what a machine client may ask an API for, as itself, replacing what it held there:
+        fewer scopes take the others away, and `[]` keeps the grant with nothing in it. When the
+        grant narrows, the tokens the client holds on that API are revoked.
+
+        Only a person may write a grant: a machine client's own token is refused (403), whatever
+        its scopes. A system API is granted from the shell only (409). The client must use the
+        client credentials grant, and every scope must be a permission of the API (422).
+      security:
+        - managementToken: [update:client_grants]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientGrantInput'
+            examples:
+              ClientGrantInput:
+                $ref: '#/components/examples/ClientGrantInput'
+      responses:
+        '200':
+          description: The grant, as it stands now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientGrant'
+              examples:
+                ClientGrant:
+                  $ref: '#/components/examples/ClientGrant'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonRequired'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    delete:
+      tags: [clients]
+      operationId: removeClientGrant
+      summary: Remove a client grant
+      description: |
+        A machine client may no longer ask an API for anything, as itself. The tokens it holds on
+        that API are revoked. The same rules as setting one: a person only (403), never a system
+        API (409). A client without a grant on the API is a 404.
+      security:
+        - managementToken: [update:client_grants]
+      responses:
+        '204':
+          description: The grant is gone.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonRequired'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /api/v1/connections:
     get:
       tags: [connections]
@@ -1538,6 +1648,40 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+
+  /api/v1/resource-servers/{resource_server_id}/grants:
+    parameters:
+      - $ref: '#/components/parameters/ResourceServerId'
+    get:
+      tags: [resource-servers]
+      operationId: listResourceServerGrants
+      summary: List the grants on an API
+      description: |
+        Which machine clients may ask this API for what, as themselves (the client credentials
+        grant), oldest first: one grant per client.
+      security:
+        - managementToken: [read:client_grants]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: One page of client grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientGrantPage'
+              examples:
+                ClientGrantPage:
+                  $ref: '#/components/examples/ClientGrantPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /api/v1/resource-servers/{resource_server_id}/authorization:
     parameters:
@@ -3008,6 +3152,8 @@ components:
             create:clients: Create client applications
             update:clients: Modify client applications
             delete:clients: Delete client applications
+            read:client_grants: View which machine applications may call which APIs
+            update:client_grants: Modify which machine applications may call which APIs
             read:resource_servers: View APIs
             create:resource_servers: Create APIs
             update:resource_servers: Modify APIs
@@ -3232,6 +3378,27 @@ components:
           examples:
             InsufficientScope:
               $ref: '#/components/examples/InsufficientScope'
+    PersonRequired:
+      description: |
+        The token does not carry the scope this operation requires (`insufficient_scope`), or it
+        is a machine client's own token, and only a person may do this (a problem document).
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BearerError'
+          examples:
+            InsufficientScope:
+              $ref: '#/components/examples/InsufficientScope'
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            PersonRequired:
+              $ref: '#/components/examples/PersonRequired'
     UnsupportedMediaType:
       description: The body is not `application/json`.
       content:
@@ -4174,6 +4341,43 @@ components:
             created_at: "2026-03-01T09:00:00Z"
             promoted_at: null
             retired_at: null
+    ClientGrantInput:
+      summary: Two scopes of an API
+      value:
+        scopes: ["read:reports", "write:reports"]
+    ClientGrant:
+      summary: A machine client's grant on an API
+      value:
+        client_id: "Rx7mQ2bN9vK4tL8pZ3cW6yH1jD5fG0sA"
+        resource_server_id: "rs_A7d2Kq9Lm4Xp1Zt8"
+        audience: "https://api.example.com/reports"
+        is_system: false
+        scopes: ["read:reports", "write:reports"]
+        grantable: ["read:reports", "write:reports"]
+        created_at: "2026-01-15T10:00:00Z"
+        updated_at: "2026-02-03T14:30:00Z"
+    PersonRequired:
+      summary: A machine client's own token
+      value:
+        type: "about:blank"
+        title: "Forbidden"
+        status: 403
+        detail: "Client grants are written by a person, through an application they signed in to. A machine client's own token cannot write them, whatever its scopes."
+    ClientGrantPage:
+      summary: A page of client grants
+      value:
+        items:
+          - client_id: "Rx7mQ2bN9vK4tL8pZ3cW6yH1jD5fG0sA"
+            resource_server_id: "rs_A7d2Kq9Lm4Xp1Zt8"
+            audience: "https://api.example.com/reports"
+            is_system: false
+            scopes: ["read:reports", "write:reports"]
+            grantable: ["read:reports", "write:reports"]
+            created_at: "2026-01-15T10:00:00Z"
+            updated_at: "2026-02-03T14:30:00Z"
+        total: 1
+        page: 1
+        per_page: 50
     InitialAccessTokenPage:
       summary: A page of initial access tokens
       value:
@@ -4659,7 +4863,7 @@ components:
           format: uuid
         type:
           type: string
-          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled]
+          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, client.grant_revoked, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled]
         occurred_at:
           type: string
           format: date-time
@@ -6111,6 +6315,80 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/ClaimMapping'
+
+    ClientGrant:
+      type: object
+      additionalProperties: false
+      required: [client_id, resource_server_id, audience, is_system, scopes, grantable, created_at, updated_at]
+      description: |
+        What one machine client may ask one API for, as itself: the whole authorization decision of
+        the client credentials grant. A request beyond it is refused, and an omitted `scope` is all
+        of it.
+      properties:
+        client_id:
+          type: string
+        resource_server_id:
+          type: string
+        audience:
+          type: string
+          description: The API's identifier, which the client names in `audience`.
+        is_system:
+          type: boolean
+          description: |
+            Whether the API is a system one (the Management API, the Authorization API), whose
+            grants are written from the shell only.
+        scopes:
+          type: array
+          description: The scopes granted, as recorded. The API may have stopped defining some since.
+          uniqueItems: true
+          items:
+            type: string
+        grantable:
+          type: array
+          description: The granted scopes the API still defines, which a token can carry now.
+          uniqueItems: true
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: When the scopes were last written.
+
+    ClientGrantInput:
+      type: object
+      additionalProperties: false
+      required: [scopes]
+      properties:
+        scopes:
+          type: array
+          description: Every scope the client may ask for, each a permission of the API. `[]` grants none.
+          uniqueItems: true
+          maxItems: 200
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[!#-\[\]-~]+$'
+
+    ClientGrantPage:
+      description: One page of client grants, oldest first.
+      type: object
+      additionalProperties: false
+      required: [items, total, page, per_page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClientGrant'
+        total:
+          $ref: '#/components/schemas/Total'
+        page:
+          $ref: '#/components/schemas/PageNumber'
+        per_page:
+          $ref: '#/components/schemas/PerPage'
 
     ClaimMapping:
       type: object

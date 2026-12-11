@@ -7,6 +7,24 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **Client grants in `@clavia-auth/core/management`** (#75), generated from **Clavia 0.8.0** (`clavia.release` moves from
+  0.7.0): which machine applications may call which APIs.
+  - `clients.listGrants(clientId)` lists a client's grants, one per API.
+  - `resourceServers.listGrants(resourceServerId)` lists the grants on an API.
+  - `clients.setGrant(clientId, resourceServerId, { scopes })` replaces a grant, and
+    `clients.removeGrant(clientId, resourceServerId)` removes it. Clavia accepts them from a person's token only, and
+    never on a system API (`403` and `409`).
+  - `read:client_grants` and `update:client_grants` in `MANAGEMENT_SCOPES`.
+  - `client.grant_revoked` among the audit event types.
+
+### Changed
+
+- **Generated from Clavia 0.8.0.** No method is removed or renamed. A `switch` that names every audit event type has
+  one more to handle, and an application that asks for every scope in `MANAGEMENT_SCOPES` is refused by a Clavia that
+  has not registered the two new ones (`management-api:register` on 0.8.0).
+
 ## [0.9.0] - 2026-12-11
 
 The session's ID token, for the SDKs built on the core (clavia-auth/clavia#333): `clavia.idToken(request)`, and an ID
