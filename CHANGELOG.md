@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-12
+
+Client grants in the Management client, generated from Clavia 0.8.0 and tested against it and `edge`: which machine
+applications may call which APIs, read from either side and written by a person. Nothing to change in an application
+that doesn't use them, unless it names every audit event type or asks for every scope (see Changed).
+
 ### Added
 
 - **Client grants in `@clavia-auth/core/management`** (#75), generated from **Clavia 0.8.0** (`clavia.release` moves from
@@ -299,7 +305,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.6.0...v0.7.0
