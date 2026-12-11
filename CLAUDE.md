@@ -52,7 +52,10 @@ and DPoP follow in their own slices.
   oauth4webapi has no helper for it, its `jti` claimed once in the `ReplayCache` port), step-up (`step-up.ts`:
   `StepUpRequired` read from an API's RFC 9470 challenge), DPoP (`dpop.ts`: the session's ES256 key, made at
   sign-in and sealed with the session; proofs by oauth4webapi's DPoP handles, kept per key with the nonces their
-  servers asked for; `clavia.fetch()` calls an API with them), cookies, return paths, and `SignInRefused`. Every
+  servers asked for; `clavia.fetch()` calls an API with them), sessions (`session.ts`: `session()`,
+  `accessToken()` refreshing under the lock, `idToken()` refreshing nothing; an ID token a refresh returns is held
+  to OIDC Core §12.2 in `provider.ts`, and one that fails ends the session and calls `onRefreshRefused`), cookies,
+  return paths, and `SignInRefused`. Every
   failure of a sign-in is a `SignInRefused`, and the issuer's `error_description` is never kept.
 - `src/api/` is `@clavia-auth/core/api`: access token checks for an API (`verifier.ts`: credentials from the
   `Authorization` header only, a JWT verified locally or any token introspected, then the DPoP binding, then the

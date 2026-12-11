@@ -1,3 +1,4 @@
+import { decodeJwt } from "jose";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -11,7 +12,7 @@ import {
 } from "../../src/index.js";
 import { toBase64Url } from "../../src/encoding.js";
 import { handleDigest } from "../../src/session/handle.js";
-import { type FakeProviderOptions, fakeProvider } from "../../src/testing/index.js";
+import { type FakeProviderOptions, fakeProvider, type IdTokenTampering } from "../../src/testing/index.js";
 import { clock } from "../support/fake-clavia.js";
 
 const APP = "https://app.example.test";
@@ -284,25 +285,6 @@ describe("accessToken()", () => {
     expect(setup.fake.refreshes).toBe(0);
   });
 
-  it("refuses a refreshed ID token that names someone else, and keeps the session", async () => {
-    const setup = await setUp();
-    const { request } = await setup.signIn();
-    setup.time.advance(240_000);
-    setup.fake.next.idToken = { claims: { sub: "usr_someone_else" } };
-
-    expect((await refusal(setup.clavia.accessToken(request()))).reason).toBe("provider_error");
-    expect(await setup.clavia.session(request())).not.toBeNull();
-  });
-
-  it("refuses a refreshed ID token signed by a key the issuer never published", async () => {
-    const setup = await setUp();
-    const { request } = await setup.signIn();
-    setup.time.advance(240_000);
-    setup.fake.next.idToken = { signedWith: "foreign" };
-
-    expect((await refusal(setup.clavia.accessToken(request()))).reason).toBe("provider_error");
-  });
-
   it("keeps a refreshed session no longer than its absolute lifetime", async () => {
     const setup = await setUp({ session: { absoluteLifetime: 300, idleLifetime: 300 } });
     const { request } = await setup.signIn();
@@ -320,6 +302,141 @@ describe("accessToken()", () => {
 
     expect(await setup.clavia.accessToken(request())).toBeNull();
     expect(setup.fake.refreshes).toBe(0);
+  });
+});
+
+describe("idToken()", () => {
+  it("is the session's ID token, as the issuer signed it, and refreshes nothing", async () => {
+    const setup = await setUp({}, { person: { sub: "usr_1" } });
+    const { request } = await setup.signIn();
+
+    const idToken = await setup.clavia.idToken(request());
+
+    expect(idToken).toMatch(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/);
+    expect(decodeJwt(idToken ?? "")).toMatchObject({ iss: setup.fake.issuer, sub: "usr_1", aud: setup.fake.clientId });
+    expect(setup.fake.refreshes).toBe(0);
+  });
+
+  it("is null without a session, and for a session that has ended", async () => {
+    const setup = await setUp({ session: { absoluteLifetime: 300, idleLifetime: 300 } });
+
+    expect(await setup.clavia.idToken(new Request(`${APP}/reports`))).toBeNull();
+
+    const { request } = await setup.signIn();
+    setup.time.advance(5 * MINUTE);
+    expect(await setup.clavia.idToken(request())).toBeNull();
+  });
+
+  it("is still returned past the ID token's exp and the access token's expiry, with no refresh", async () => {
+    const setup = await setUp();
+    const { request } = await setup.signIn();
+    const idToken = await setup.clavia.idToken(request());
+    setup.time.advance(10 * MINUTE);
+
+    expect(await setup.clavia.idToken(request())).toBe(idToken);
+    expect(setup.fake.refreshes).toBe(0);
+  });
+
+  it("is the new one after a refresh that returned one, checked and kept", async () => {
+    const setup = await setUp({}, { rotateRefreshTokens: false });
+    const { request } = await setup.signIn();
+    const before = await setup.clavia.idToken(request());
+    setup.time.advance(240_000);
+
+    expect(await setup.clavia.accessToken(request())).toMatch(/^at_/);
+    const after = await setup.clavia.idToken(request());
+
+    expect(setup.fake.refreshes).toBe(1);
+    expect(after).not.toBe(before);
+    expect(decodeJwt(after ?? "").iat).toBeGreaterThan(decodeJwt(before ?? "").iat ?? 0);
+    // The same sign-in (OIDC Core §12.2): its auth_time.
+    expect(decodeJwt(after ?? "").auth_time).toBe(decodeJwt(before ?? "").auth_time);
+  });
+
+  it("is the old one after a refresh that returned none, as Clavia does", async () => {
+    const setup = await setUp({}, { idTokenOnRefresh: false });
+    const { request } = await setup.signIn();
+    const before = await setup.clavia.idToken(request());
+    setup.time.advance(240_000);
+
+    expect(await setup.clavia.accessToken(request())).toMatch(/^at_/);
+
+    expect(setup.fake.refreshes).toBe(1);
+    expect(await setup.clavia.idToken(request())).toBe(before);
+  });
+
+  describe("a refreshed ID token that does not check out ends the session and revokes the new refresh token", () => {
+    const cases: [string, IdTokenTampering, string][] = [
+      ["naming another person", { claims: { sub: "usr_someone_else" } }, "id_token_sub"],
+      ["from another issuer", { claims: { iss: "https://elsewhere.example.test" } }, "id_token_iss"],
+      ["for another client", { claims: { aud: "another-app" } }, "id_token_aud"],
+      ["for this client among others, with no azp", { claims: { aud: ["app", "another-app"] } }, "id_token_aud"],
+      ["of another sign-in", { claims: { auth_time: 1 } }, "id_token_auth_time"],
+      ["expired", { claims: { exp: 1 } }, "id_token_exp"],
+      ["signed by a key the issuer never published", { signedWith: "foreign" }, "id_token_signature"],
+      ["signed with an algorithm the client did not choose", { signedWith: "other-algorithm" }, "id_token_alg"],
+      ["not signed", { signedWith: "none" }, "id_token_alg"],
+    ];
+
+    for (const [name, tampering, code] of cases) {
+      it(name, async () => {
+        const refused: SignInRefused[] = [];
+        const setup = await setUp({ onRefreshRefused: (error) => void refused.push(error) });
+        const { request } = await setup.signIn();
+        setup.time.advance(240_000);
+        setup.fake.next.idToken = tampering;
+
+        expect(await setup.clavia.accessToken(request())).toBeNull();
+
+        expect(await setup.clavia.session(request())).toBeNull();
+        expect(await setup.clavia.idToken(request())).toBeNull();
+        expect(setup.fake.refreshes).toBe(1);
+        // The refresh token the refresh returned is given back.
+        expect(setup.fake.revoked).toHaveLength(1);
+        expect(setup.fake.revoked[0]).toMatch(/^rt_/);
+        expect(refused.map(({ reason, code }) => ({ reason, code }))).toEqual([{ reason: "provider_error", code }]);
+        // It goes to the logs: oauth4webapi's error, which holds the answer and its tokens, is not attached.
+        expect(refused[0]?.cause).toBeUndefined();
+      });
+    }
+
+    it("given back even when the issuer does not rotate refresh tokens: the one still alive", async () => {
+      const setup = await setUp({}, { rotateRefreshTokens: false });
+      const { request } = await setup.signIn();
+      setup.time.advance(240_000);
+      setup.fake.next.idToken = { claims: { sub: "usr_someone_else" } };
+
+      expect(await setup.clavia.accessToken(request())).toBeNull();
+
+      expect(setup.fake.revoked).toHaveLength(1);
+      setup.time.advance(240_000);
+      expect(await setup.clavia.accessToken(request())).toBeNull();
+      expect(setup.fake.refreshes).toBe(1);
+    });
+
+    it("whatever onRefreshRefused throws, and without one", async () => {
+      for (const options of [{ onRefreshRefused: () => Promise.reject(new Error("logger down")) }, {}]) {
+        const setup = await setUp(options);
+        const { request } = await setup.signIn();
+        setup.time.advance(240_000);
+        setup.fake.next.idToken = { claims: { sub: "usr_someone_else" } };
+
+        expect(await setup.clavia.accessToken(request())).toBeNull();
+        expect(await setup.clavia.session(request())).toBeNull();
+      }
+    });
+  });
+
+  it("is not reported when the issuer refuses the refresh token: that is no provider error", async () => {
+    const refused: SignInRefused[] = [];
+    const setup = await setUp({ onRefreshRefused: (error) => void refused.push(error) });
+    const { request } = await setup.signIn();
+    setup.time.advance(240_000);
+    setup.fake.next.token = { error: "invalid_grant" };
+
+    expect(await setup.clavia.accessToken(request())).toBeNull();
+    expect(refused).toEqual([]);
+    expect(setup.fake.revoked).toEqual([]);
   });
 });
 

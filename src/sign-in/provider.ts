@@ -1,3 +1,4 @@
+import { decodeJwt } from "jose";
 import * as oauth from "oauth4webapi";
 
 import type { Person, Session, SignInAttempt } from "../session/values.js";
@@ -273,11 +274,17 @@ export class Provider {
 
   /**
    * New tokens for `session`, by its refresh token (RFC 6749 §6), or `null` when the issuer refuses it
-   * (`invalid_grant`: spent, revoked, or expired), and the session must end. A new ID token is checked as at
-   * sign-in, and must name the same person (OpenID Connect Core §12.2). Any other failure is a
-   * {@link SignInRefused}, and the refresh token was not spent.
+   * (`invalid_grant`: spent, revoked, or expired), and the session must end.
+   *
+   * A new ID token is checked as at sign-in but for `nonce` (OpenID Connect Core §3.1.3.7: the issuer's keys, the
+   * key's algorithm, `iss`, `aud`, `azp`, `exp`, `iat`), then against the one it replaces (§12.2: the same `iss`,
+   * `sub`, `aud` and `azp`, and the same `auth_time` when the old one had one). One that fails is a
+   * {@link SignInRefused} returned, not thrown, whose `code` names the check: the refresh token was spent, so the
+   * session must end, and the new one is given back first, best effort (clavia's `docs/design/sdks.md` §5.2).
+   *
+   * Any other failure is a {@link SignInRefused} thrown, and the refresh token was not spent.
    */
-  async refresh(session: Session): Promise<Refreshed | null> {
+  async refresh(session: Session): Promise<Refreshed | SignInRefused | null> {
     const refreshToken = session.tokens.refreshToken;
     if (refreshToken === null) {
       return null;
@@ -285,9 +292,10 @@ export class Provider {
     const server = await this.server();
     const client = this.#client();
     const dpop = await this.#handle(session.tokens.dpopKey);
+    let answered: { readonly tokens: oauth.TokenEndpointResponse; readonly idToken: Response | null };
     try {
-      return await this.#call(async () => {
-        const { response, tokens } = await withNonce(dpop, async () => {
+      answered = await this.#call(() =>
+        withNonce(dpop, async () => {
           const answer = await oauth.refreshTokenGrantRequest(
             server,
             client,
@@ -295,31 +303,80 @@ export class Provider {
             refreshToken,
             this.#withProof(dpop),
           );
+          // The ID token is checked apart from the rest of the answer: only its failure ends the session.
+          const { rest, idToken } = await splitIdToken(answer);
 
-          return { response: answer, tokens: await oauth.processRefreshTokenResponse(server, client, answer) };
-        });
-        const claims = oauth.getValidatedIdTokenClaims(tokens);
-        if (tokens.id_token !== undefined) {
-          await this.#validateSignature(server, response);
-          if (claims?.sub !== session.person.sub) {
-            throw new SignInRefused("provider_error");
-          }
-        }
-
-        return {
-          accessToken: tokens.access_token,
-          expiresIn: typeof tokens.expires_in === "number" ? tokens.expires_in : null,
-          refreshToken: tokens.refresh_token ?? null,
-          idToken: tokens.id_token ?? null,
-          scope: typeof tokens.scope === "string" ? tokens.scope : null,
-        };
-      });
+          return { tokens: await oauth.processRefreshTokenResponse(server, client, rest), idToken };
+        }),
+      );
     } catch (error) {
       if (error instanceof SignInRefused && error.code === "invalid_grant") {
         return null;
       }
       throw error;
     }
+    const { tokens, idToken } = answered;
+    const refreshed: Refreshed = {
+      accessToken: tokens.access_token,
+      expiresIn: typeof tokens.expires_in === "number" ? tokens.expires_in : null,
+      refreshToken: tokens.refresh_token ?? null,
+      idToken: null,
+      scope: typeof tokens.scope === "string" ? tokens.scope : null,
+    };
+    if (idToken === null) {
+      return refreshed;
+    }
+    const refused = await this.#checkRefreshedIdToken(server, client, idToken, session.tokens.idToken);
+    if (typeof refused !== "string") {
+      // Whichever refresh token is still alive: the new one, or the old one when the issuer does not rotate.
+      await this.revoke(refreshed.refreshToken ?? refreshToken);
+
+      return refused;
+    }
+
+    return { ...refreshed, idToken: refused };
+  }
+
+  /**
+   * The ID token a refresh returned (`response`, its answer reduced to it), checked as {@link Provider.refresh}
+   * says: the compact token, or the refusal naming the check that failed.
+   */
+  async #checkRefreshedIdToken(
+    server: oauth.AuthorizationServer,
+    client: oauth.Client,
+    response: Response,
+    previous: string,
+  ): Promise<string | SignInRefused> {
+    let tokens: oauth.TokenEndpointResponse;
+    try {
+      tokens = await oauth.processRefreshTokenResponse(server, client, response);
+    } catch (cause) {
+      const checked = cause instanceof oauth.OperationProcessingError ? checkOf(cause) : null;
+
+      return idTokenRefused(checked === null ? "id_token" : `id_token_${checked}`);
+    }
+    try {
+      await this.#validateSignature(server, response);
+    } catch {
+      return idTokenRefused("id_token_signature");
+    }
+    const claims = oauth.getValidatedIdTokenClaims(tokens);
+    const compact = tokens.id_token;
+    if (claims === undefined || compact === undefined) {
+      return idTokenRefused("id_token");
+    }
+    // The one it replaces was checked at sign-in, or at the refresh that brought it.
+    const old = decodeJwt(previous);
+    for (const name of ["iss", "sub", "aud", "azp"] as const) {
+      if (!sameClaim(old[name], claims[name])) {
+        return idTokenRefused(`id_token_${name}`);
+      }
+    }
+    if (old.auth_time !== undefined && old.auth_time !== claims.auth_time) {
+      return idTokenRefused("id_token_auth_time");
+    }
+
+    return compact;
   }
 
   /**
@@ -446,6 +503,73 @@ export class Provider {
       throw refusal(cause);
     }
   }
+}
+
+/**
+ * A token endpoint's answer split in two (OpenID Connect Core §12.2): `rest`, the answer without its ID token, and
+ * `idToken`, the same answer reduced to the ID token and the two members oauth4webapi reads any token answer by
+ * (`access_token`, `token_type`), or `null` when it carries none. An answer that is not a JSON object is
+ * left whole, for oauth4webapi to refuse.
+ */
+async function splitIdToken(answer: Response): Promise<{ readonly rest: Response; readonly idToken: Response | null }> {
+  if (answer.status !== 200) {
+    return { rest: answer, idToken: null };
+  }
+  let body: unknown;
+  try {
+    body = await answer.clone().json();
+  } catch {
+    return { rest: answer, idToken: null };
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body) || !("id_token" in body)) {
+    return { rest: answer, idToken: null };
+  }
+  const { id_token: idToken, ...rest } = body as Record<string, unknown>;
+  // The headers kept (DPoP-Nonce among them), but those of the body it no longer is.
+  const headers = new Headers(answer.headers);
+  headers.delete("Content-Length");
+  headers.delete("Content-Encoding");
+  const copy = (json: unknown) => new Response(JSON.stringify(json), { status: answer.status, headers });
+
+  return {
+    rest: copy(rest),
+    idToken: copy({ access_token: rest.access_token, token_type: rest.token_type, id_token: idToken }),
+  };
+}
+
+/** The check an ID token failed, as oauth4webapi says it: the claim, `alg` for the header, or `null`. */
+function checkOf(error: oauth.OperationProcessingError): string | null {
+  const cause: unknown = error.cause;
+  if (typeof cause === "object" && cause !== null) {
+    if ("claim" in cause && typeof cause.claim === "string") {
+      return cause.claim;
+    }
+    if ("header" in cause) {
+      return "alg";
+    }
+  }
+  // A claim missing, or of the wrong type: `JWT "exp" (expiration time) claim missing`.
+  return /JWT "([a-z_]+)"/.exec(error.message)?.[1] ?? null;
+}
+
+/** Whether two ID tokens' values of a claim are the same; an audience the same set, a string or an array. */
+function sameClaim(old: unknown, now: unknown): boolean {
+  if (Array.isArray(old) || Array.isArray(now)) {
+    const set = (value: unknown) => new Set<unknown>(Array.isArray(value) ? value : [value]);
+    const [a, b] = [set(old), set(now)];
+
+    return a.size === b.size && [...a].every((value) => b.has(value));
+  }
+
+  return old === now;
+}
+
+/**
+ * The refusal of a refreshed ID token, named by its check and with no `cause`: oauth4webapi's errors carry the
+ * answer's body or the token's claims, the access token among them, and this one goes to the application's logs.
+ */
+function idTokenRefused(check: string): SignInRefused {
+  return new SignInRefused("provider_error", { code: check });
 }
 
 /** What went wrong, as a refusal: the issuer's `error` code kept, its description never. */

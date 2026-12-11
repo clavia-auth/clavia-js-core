@@ -76,6 +76,19 @@ export interface ClaviaOptions {
    */
   readonly signInFailed?: (error: SignInRefused, request: Request) => Response | Promise<Response>;
   /**
+   * Called when a refresh came back with an ID token that did not check out (OpenID Connect Core §12.2: another
+   * `iss`, `sub`, `aud`, `azp` or `auth_time` than the sign-in's, a bad signature, an expired token…): the session
+   * has ended, its new refresh token was given back, and `accessToken()` returns `null`. `error` is a
+   * `provider_error` whose `code` names the check that failed (`id_token_sub`, `id_token_signature`…), for the logs;
+   * it carries no token. What it throws is ignored.
+   *
+   * @example
+   * ```ts
+   * createClavia({ …, onRefreshRefused: (error) => logger.warn({ reason: error.reason, code: error.code }) });
+   * ```
+   */
+  readonly onRefreshRefused?: (error: SignInRefused) => void | Promise<void>;
+  /**
    * DPoP (RFC 9449): `false` by default. With `true`, every session gets an ES256 key of its own, made at sign-in
    * and sealed with the session, and every token request, userinfo and `clavia.fetch()` carries a proof made with
    * it, so the access token is bound to that key: a copy of it is useless without the key. Turn it on for a client
@@ -128,6 +141,7 @@ export interface Settings {
   readonly replayCache: ReplayCache;
   readonly onSignedIn: ClaviaOptions["onSignedIn"];
   readonly signInFailed: ClaviaOptions["signInFailed"];
+  readonly onRefreshRefused: ClaviaOptions["onRefreshRefused"];
   readonly dpop: boolean;
   readonly idTokenSigningAlgorithm: string;
   readonly fetch: typeof fetch;
@@ -234,6 +248,7 @@ export function settings(options: ClaviaOptions): Settings {
     replayCache: options.replayCache,
     onSignedIn: options.onSignedIn,
     signInFailed: options.signInFailed,
+    onRefreshRefused: options.onRefreshRefused,
     dpop: dpop(options.dpop),
     idTokenSigningAlgorithm: idTokenSigningAlgorithm(options.idTokenSigningAlgorithm),
     fetch: options.fetch ?? globalThis.fetch.bind(globalThis),

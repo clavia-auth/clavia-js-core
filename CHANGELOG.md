@@ -7,6 +7,26 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **`clavia.idToken(request)`** (#72): the session's compact ID token, or `null` without a session, for an
+  application that shows a person their own sign-in or passes an `id_token_hint` on. It reads the session as
+  `session()` does and refreshes nothing: an ID token past its `exp` is still returned. It is not a credential for
+  an API, and never goes to the browser.
+- **`onRefreshRefused(error)`** (#72): called when a refreshed ID token does not check out and the session ended,
+  with a `provider_error` whose `code` names the check (`id_token_sub`, `id_token_signature`…), for the logs.
+- **`fakeProvider({ idTokenOnRefresh: false })`** in `@clavia-auth/core/testing`: a refresh that returns no ID token,
+  as Clavia's. A refresh's ID token now carries the sign-in's `auth_time`, as OpenID Connect Core §12.2 requires.
+
+### Changed
+
+- **A refreshed ID token is held to OpenID Connect Core §12.2** (#72): checked as at sign-in but for `nonce`, then
+  against the one it replaces (the same `iss`, `sub`, `aud`, `azp`, and `auth_time` when the old one had one). One
+  that passes replaces the session's ID token; a refresh that returns none keeps the old. One that fails now ends
+  the session (`accessToken()` returns `null`) and gives the new refresh token back, best effort, where it used to
+  throw and keep the session on tokens its refresh token had already paid for (clavia's `docs/design/sdks.md`
+  §5.2, open question 7). Clavia returns no ID token at a refresh: nothing changes against it.
+
 ## [0.8.0] - 2026-12-06
 
 The Management client follows Clavia 0.7.0: passkey policies, the passkey offer, and openly registered clients. An
