@@ -7,6 +7,13 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-11
+
+The session's ID token, for the SDKs built on the core (clavia-auth/clavia#333): `clavia.idToken(request)`, and an ID
+token a refresh returns held to OpenID Connect Core §12.2. Generated from Clavia 0.7.0 and tested against it and
+`edge`. Nothing to change in an application against Clavia, which returns no ID token at a refresh. Against another
+issuer, a refreshed ID token that fails its checks now ends the session instead of throwing (see Changed).
+
 ### Added
 
 - **`clavia.idToken(request)`** (#72): the session's compact ID token, or `null` without a session, for an
@@ -274,7 +281,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.5.0...v0.6.0
