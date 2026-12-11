@@ -29,6 +29,11 @@ export interface FakeProviderOptions {
    * default. A spent refresh token presented again is `invalid_grant`.
    */
   readonly rotateRefreshTokens?: boolean;
+  /**
+   * Whether a refresh returns an ID token (OpenID Connect Core §12.2), with the sign-in's `auth_time`; `true` by
+   * default. Clavia returns none: `false` answers as it does.
+   */
+  readonly idTokenOnRefresh?: boolean;
   /** The time it issues tokens at; the system clock by default. Give the core's clock. */
   readonly clock?: Clock;
   /**
@@ -236,6 +241,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   /** Live refresh tokens, with what they were granted for. */
   const refreshTokens = new Map<string, URLSearchParams>();
   const rotate = options.rotateRefreshTokens ?? true;
+  const idTokenOnRefresh = options.idTokenOnRefresh ?? true;
   let refreshes = 0;
   /** Opaque API tokens, with what introspection says of them. */
   const opaqueTokens = new Map<string, Record<string, unknown>>();
@@ -276,7 +282,8 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
       aud: clientId,
       iat: now,
       exp: now + 300,
-      auth_time: now,
+      // A refresh's ID token tells of the sign-in it comes from, not of the refresh (OIDC Core §12.2).
+      auth_time: Number(parameters.get("auth_time") ?? now),
       nonce: parameters.get("nonce") ?? undefined,
       ...(sid === null ? {} : { sid }),
       // A step-up asked for a level: the issuer says which one this sign-in reached.
@@ -287,15 +294,20 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   };
 
   /**
-   * A token response for what was granted: a new access token and ID token, and a new refresh token unless
-   * `keep` is the one to keep (no rotation: the response then names none).
+   * A token response for what was granted: a new access token and ID token (none at a refresh with
+   * `idTokenOnRefresh: false`), and a new refresh token unless `keep` is the one to keep (no rotation: the response
+   * then names none).
    */
-  const tokens = async (granted: URLSearchParams, keep: string | null, jkt: string | null) => {
+  const tokens = async (granted: URLSearchParams, keep: string | null, jkt: string | null, refreshing = false) => {
     const accessToken = `at_${random()}`;
     accessTokens.set(accessToken, { sub: person.sub, jkt });
     const refreshToken = keep ?? `rt_${random()}`;
-    // What a refresh is granted for: the scope, never the sign-in's nonce.
-    refreshTokens.set(refreshToken, new URLSearchParams({ scope: granted.get("scope") ?? "openid" }));
+    const authTime = granted.get("auth_time") ?? String(Math.floor(clock.now() / 1000));
+    // What a refresh is granted for: the scope and when the person signed in, never the sign-in's nonce.
+    refreshTokens.set(
+      refreshToken,
+      new URLSearchParams({ scope: granted.get("scope") ?? "openid", auth_time: authTime }),
+    );
 
     return {
       access_token: accessToken,
@@ -303,7 +315,9 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
       expires_in: lifetime,
       ...(keep === null ? { refresh_token: refreshToken } : {}),
       scope: granted.get("scope") ?? "openid",
-      id_token: await issueIdToken(granted),
+      ...(refreshing && !idTokenOnRefresh
+        ? {}
+        : { id_token: await issueIdToken(new URLSearchParams([...granted, ["auth_time", authTime]])) }),
     };
   };
 
@@ -435,7 +449,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
           refreshes += 1;
 
           // A confidential client's refresh token is not bound (RFC 9449 §5); the new access token is, to the proof.
-          return json(await tokens(granted, rotate ? null : used, proof.jkt));
+          return json(await tokens(granted, rotate ? null : used, proof.jkt, true));
         }
         if (grantType !== "authorization_code") {
           return oauthError("unsupported_grant_type");

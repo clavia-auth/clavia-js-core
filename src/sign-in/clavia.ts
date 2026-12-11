@@ -99,6 +99,32 @@ export interface Clavia {
   accessToken(request: Request): Promise<string | null>;
 
   /**
+   * The session's ID token, compact, as the issuer returned it at sign-in or at the last refresh that brought one,
+   * or `null` when there is no session. It reads the session as {@link Clavia.session} does and refreshes nothing:
+   * an ID token past its `exp` is still returned, since it still records the sign-in. Server-side only: never send
+   * it to the browser.
+   *
+   * An ID token proves the sign-in to this client (its `aud` is the client) and is not a credential for an API:
+   * call an API with {@link Clavia.accessToken} or {@link Clavia.fetch}. It is for showing a person their own sign-in,
+   * or for an `id_token_hint` (OpenID Connect Core §3.1.2.1).
+   *
+   * A refresh that returns an ID token is held to OpenID Connect Core §12.2 against the one it replaces (the same
+   * `iss`, `sub`, `aud`, `azp`, and `auth_time`), and checked as at sign-in; one that fails ends the session
+   * (`onRefreshRefused`). A refresh that returns none keeps the one the session has.
+   *
+   * @example
+   * ```ts
+   * const idToken = await clavia.idToken(request);
+   * if (idToken === null) {
+   *   return Response.redirect(new URL("/auth/sign-in", request.url), 303);
+   * }
+   * // jose's decodeJwt: who signed in, and when, read from a token the core has already checked
+   * const { sub, auth_time } = decodeJwt(idToken);
+   * ```
+   */
+  idToken(request: Request): Promise<string | null>;
+
+  /**
    * Calls an API with the session's access token, refreshed first as {@link Clavia.accessToken} does: `request` is
    * the application's incoming request (its session cookie), `input` and `init` the API call, as `fetch` takes them.
    *
@@ -365,6 +391,7 @@ export function createClavia(options: ClaviaOptions): Clavia {
     },
     session: (request) => sessions.session(request),
     accessToken: (request) => sessions.accessToken(request),
+    idToken: (request) => sessions.idToken(request),
     async fetch(request, input, init) {
       const credentials = await sessions.credentials(request);
       if (credentials === null) {

@@ -8,6 +8,7 @@ import type { JsonValue, Person, Session } from "../session/values.js";
 import { readCookie } from "./cookies.js";
 import type { Settings } from "./options.js";
 import type { Provider } from "./provider.js";
+import { SignInRefused } from "./refused.js";
 
 /** An access token this close to expiring is refreshed before it is handed out, in milliseconds. */
 export const REFRESH_AHEAD_MS = 60_000;
@@ -63,6 +64,11 @@ export class Sessions {
     return { person, scopes: tokens.scopes, data };
   }
 
+  /** The session's ID token, as the sign-in or the last refresh returned it, expired or not; nothing is refreshed. */
+  async idToken(request: Request): Promise<string | null> {
+    return (await this.#find(request))?.session.tokens.idToken ?? null;
+  }
+
   async accessToken(request: Request): Promise<string | null> {
     return (await this.credentials(request))?.accessToken ?? null;
   }
@@ -94,8 +100,12 @@ export class Sessions {
       }
       // Throws on anything but a refused refresh token: the token was not spent, so the session stays.
       const refreshed = await this.#provider.refresh(current);
-      if (refreshed === null) {
+      if (refreshed === null || refreshed instanceof SignInRefused) {
+        // Refused, or an ID token that did not check out (§5.2): the refresh token was spent either way.
         await this.#config.sessions.destroy(found.key);
+        if (refreshed !== null) {
+          await this.#report(refreshed);
+        }
 
         return null;
       }
@@ -176,6 +186,15 @@ export class Sessions {
     }
 
     return session;
+  }
+
+  /** Tells the application, which logs it; what its hook throws is not the caller's problem. */
+  async #report(error: SignInRefused): Promise<void> {
+    try {
+      await this.#config.onRefreshRefused?.(error);
+    } catch {
+      // The session has ended whatever the hook does.
+    }
   }
 
   /** Kept for its idle lifetime, never past its absolute end. */
