@@ -395,6 +395,8 @@ describe("idToken()", () => {
         expect(setup.fake.revoked).toHaveLength(1);
         expect(setup.fake.revoked[0]).toMatch(/^rt_/);
         expect(refused.map(({ reason, code }) => ({ reason, code }))).toEqual([{ reason: "provider_error", code }]);
+        // It goes to the logs: oauth4webapi's error, which holds the answer and its tokens, is not attached.
+        expect(refused[0]?.cause).toBeUndefined();
       });
     }
 

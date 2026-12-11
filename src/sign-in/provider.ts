@@ -353,12 +353,12 @@ export class Provider {
     } catch (cause) {
       const checked = cause instanceof oauth.OperationProcessingError ? checkOf(cause) : null;
 
-      return idTokenRefused(checked === null ? "id_token" : `id_token_${checked}`, cause);
+      return idTokenRefused(checked === null ? "id_token" : `id_token_${checked}`);
     }
     try {
       await this.#validateSignature(server, response);
-    } catch (cause) {
-      return idTokenRefused("id_token_signature", cause);
+    } catch {
+      return idTokenRefused("id_token_signature");
     }
     const claims = oauth.getValidatedIdTokenClaims(tokens);
     const compact = tokens.id_token;
@@ -564,8 +564,12 @@ function sameClaim(old: unknown, now: unknown): boolean {
   return old === now;
 }
 
-function idTokenRefused(check: string, cause?: unknown): SignInRefused {
-  return new SignInRefused("provider_error", { code: check, cause });
+/**
+ * The refusal of a refreshed ID token, named by its check and with no `cause`: oauth4webapi's errors carry the
+ * answer's body or the token's claims, the access token among them, and this one goes to the application's logs.
+ */
+function idTokenRefused(check: string): SignInRefused {
+  return new SignInRefused("provider_error", { code: check });
 }
 
 /** What went wrong, as a refusal: the issuer's `error` code kept, its description never. */
