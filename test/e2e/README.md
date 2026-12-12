@@ -25,9 +25,9 @@ Docker and [mkcert](https://github.com/FiloSottile/mkcert), then clavia's stack,
 of clavia at the release under test, here beside this repository:
 
 ```bash
-git clone --branch v0.7.0 --depth 1 https://github.com/clavia-auth/clavia.git
+git clone --branch v0.8.0 --depth 1 https://github.com/clavia-auth/clavia.git
 export CLAVIA_E2E_COMPOSE_OVERRIDE="$PWD/test/e2e/compose.override.yaml"   # read by up.sh and down.sh
-CLAVIA_E2E_IMAGE=ghcr.io/clavia-auth/clavia:0.7.0 clavia/test/e2e/up.sh
+CLAVIA_E2E_IMAGE=ghcr.io/clavia-auth/clavia:0.8.0 clavia/test/e2e/up.sh
 docker run -d --rm --name clavia-js-core-e2e-redis -p 16379:6379 redis:7-alpine
 npm run build && npx playwright install chromium
 CLAVIA_E2E_REDIS_URL=redis://127.0.0.1:16379/15 npm run e2e
