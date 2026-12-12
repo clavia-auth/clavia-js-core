@@ -7,6 +7,24 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **User grants in `@clavia-auth/core/management`** (#78), generated from **Clavia 0.9.0** (`clavia.release` moves from
+  0.8.0): which applications may act for people on an API, and how far.
+  - `clients.listUserGrants(clientId)` lists an application's user grants, one per API.
+  - `resourceServers.listUserGrants(resourceServerId)` lists the user grants on an API.
+  - `clients.setUserGrant(clientId, resourceServerId, { scopes })` replaces a user grant, and
+    `clients.removeUserGrant(clientId, resourceServerId)` removes it, with the client grants' rules: a person's token
+    only, never a system API (`403` and `409`), and a client that uses the code or the device grant (`422`).
+  - `subject_type` (`client` or `user`) on every `ClientGrant`.
+  - `user_access` (`all` or `granted`) on `ResourceServer`, which `resourceServers.create()` and
+    `resourceServers.update()` accept: whether only applications holding a user grant may act for people on the API.
+
+### Changed
+
+- **Generated from Clavia 0.9.0.** No method is removed or renamed, and no scope is added. `ClientGrant` and
+  `ResourceServer` each gain a required field, so code that builds one by hand (a test's fixture) has to name it.
+
 ## [0.10.0] - 2026-12-12
 
 Client grants in the Management client, generated from Clavia 0.8.0 and tested against it and `edge`: which machine

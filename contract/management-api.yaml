@@ -32,6 +32,10 @@ info:
     Authorization API) administers the deployment, and is written from the shell
     (`clavia clients:grant`).
 
+    **User grants follow the same rules** (`/user-grants`): what an application may carry when it
+    acts for a person, read once the API's `user_access` is `granted`. Which applications may act
+    for people on a system API is chosen from the shell too (`clavia apis:user-access`).
+
     **Versions.** `info.version` is the version of this API, `1`, the `v1` of its paths. Additions
     (an operation, an optional field, a value) never change it; a change that would break a client
     would come as `/api/v2`, beside this one. Which server release a copy of this document belongs
@@ -1260,6 +1264,120 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /api/v1/clients/{client_id}/user-grants:
+    parameters:
+      - $ref: '#/components/parameters/ClientId'
+    get:
+      tags: [clients]
+      operationId: listClientUserGrants
+      summary: List a client's user grants
+      description: |
+        What an application may carry on each API when it acts for a person (the authorization
+        code and device grants), oldest first: one user grant per API, system APIs included. An
+        API reads them only once its `user_access` is `granted`.
+      security:
+        - managementToken: [read:client_grants]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: One page of user grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientGrantPage'
+              examples:
+                UserGrantPage:
+                  $ref: '#/components/examples/UserGrantPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/clients/{client_id}/user-grants/{resource_server_id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientId'
+      - $ref: '#/components/parameters/ResourceServerId'
+    put:
+      tags: [clients]
+      operationId: setClientUserGrant
+      summary: Set a user grant
+      description: |
+        Set what an application may carry on an API when it acts for a person, replacing what it
+        held there. On an API whose `user_access` is `granted`, only applications holding a user
+        grant may act for people, each up to it: a request beyond it is refused, and a token
+        minted later carries no more. On an API whose `user_access` is `all`, the grant is kept but
+        not read, so that it can be set before the switch.
+
+        When the grant narrows on a `granted` API, the tokens the application holds there for
+        people are revoked; their refresh tokens narrow at their next use.
+
+        The same rules as a client grant: a person only (403), never a system API (409), and every
+        scope a permission of the API (422). The client must use the authorization code or the
+        device grant, and one that registered itself must be accepted by the API (422).
+      security:
+        - managementToken: [update:client_grants]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientGrantInput'
+            examples:
+              ClientGrantInput:
+                $ref: '#/components/examples/ClientGrantInput'
+      responses:
+        '200':
+          description: The user grant, as it stands now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientGrant'
+              examples:
+                UserGrant:
+                  $ref: '#/components/examples/UserGrant'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonRequired'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    delete:
+      tags: [clients]
+      operationId: removeClientUserGrant
+      summary: Remove a user grant
+      description: |
+        On an API whose `user_access` is `granted`, the application may no longer act for people
+        there: the tokens it holds there for people are revoked, and their refresh tokens are
+        refused at their next use. The same rules as setting one: a person only (403), never a
+        system API (409). A client without a user grant on the API is a 404.
+      security:
+        - managementToken: [update:client_grants]
+      responses:
+        '204':
+          description: The user grant is gone.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonRequired'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /api/v1/connections:
     get:
       tags: [connections]
@@ -1674,6 +1792,40 @@ paths:
               examples:
                 ClientGrantPage:
                   $ref: '#/components/examples/ClientGrantPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/resource-servers/{resource_server_id}/user-grants:
+    parameters:
+      - $ref: '#/components/parameters/ResourceServerId'
+    get:
+      tags: [resource-servers]
+      operationId: listResourceServerUserGrants
+      summary: List user grants on an API
+      description: |
+        Which applications may act for people on this API, and up to what, oldest first: one user
+        grant per client. Read only once the API's `user_access` is `granted`.
+      security:
+        - managementToken: [read:client_grants]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: One page of user grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientGrantPage'
+              examples:
+                UserGrantPage:
+                  $ref: '#/components/examples/UserGrantPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4000,6 +4152,7 @@ components:
         enforce_policies: true
         allow_skipping_consent: true
         allow_openly_registered_clients: false
+        user_access: "all"
         access_token_format: "jwt"
         mfa_policy: "optional"
         created_at: "2026-01-15T10:00:00Z"
@@ -4024,6 +4177,7 @@ components:
             enforce_policies: true
             allow_skipping_consent: true
             allow_openly_registered_clients: false
+            user_access: "all"
             access_token_format: "jwt"
             mfa_policy: "optional"
             created_at: "2026-01-15T10:00:00Z"
@@ -4351,11 +4505,40 @@ components:
         client_id: "Rx7mQ2bN9vK4tL8pZ3cW6yH1jD5fG0sA"
         resource_server_id: "rs_A7d2Kq9Lm4Xp1Zt8"
         audience: "https://api.example.com/reports"
+        subject_type: "client"
         is_system: false
         scopes: ["read:reports", "write:reports"]
         grantable: ["read:reports", "write:reports"]
         created_at: "2026-01-15T10:00:00Z"
         updated_at: "2026-02-03T14:30:00Z"
+    UserGrant:
+      summary: What an application may carry on an API for people
+      value:
+        client_id: "spa-reports"
+        resource_server_id: "rs_A7d2Kq9Lm4Xp1Zt8"
+        audience: "https://api.example.com/reports"
+        subject_type: "user"
+        is_system: false
+        scopes: ["read:reports"]
+        grantable: ["read:reports"]
+        created_at: "2026-01-15T10:00:00Z"
+        updated_at: "2026-01-15T10:00:00Z"
+    UserGrantPage:
+      summary: A page of user grants
+      value:
+        items:
+          - client_id: "spa-reports"
+            resource_server_id: "rs_A7d2Kq9Lm4Xp1Zt8"
+            audience: "https://api.example.com/reports"
+            subject_type: "user"
+            is_system: false
+            scopes: ["read:reports"]
+            grantable: ["read:reports"]
+            created_at: "2026-01-15T10:00:00Z"
+            updated_at: "2026-01-15T10:00:00Z"
+        total: 1
+        page: 1
+        per_page: 50
     PersonRequired:
       summary: A machine client's own token
       value:
@@ -4370,6 +4553,7 @@ components:
           - client_id: "Rx7mQ2bN9vK4tL8pZ3cW6yH1jD5fG0sA"
             resource_server_id: "rs_A7d2Kq9Lm4Xp1Zt8"
             audience: "https://api.example.com/reports"
+            subject_type: "client"
             is_system: false
             scopes: ["read:reports", "write:reports"]
             grantable: ["read:reports", "write:reports"]
@@ -6281,7 +6465,7 @@ components:
       type: object
       additionalProperties: false
       required: [id, identifier, name, permissions, is_system, enforce_policies, allow_skipping_consent,
-        allow_openly_registered_clients, access_token_format, mfa_policy, created_at, claims]
+        allow_openly_registered_clients, user_access, access_token_format, mfa_policy, created_at, claims]
       properties:
         id:
           type: string
@@ -6303,6 +6487,8 @@ components:
           $ref: '#/components/schemas/AllowSkippingConsent'
         allow_openly_registered_clients:
           $ref: '#/components/schemas/AllowOpenlyRegisteredClients'
+        user_access:
+          $ref: '#/components/schemas/UserAccess'
         access_token_format:
           $ref: '#/components/schemas/AccessTokenFormat'
         mfa_policy:
@@ -6319,11 +6505,14 @@ components:
     ClientGrant:
       type: object
       additionalProperties: false
-      required: [client_id, resource_server_id, audience, is_system, scopes, grantable, created_at, updated_at]
+      required: [client_id, resource_server_id, audience, subject_type, is_system, scopes, grantable, created_at,
+        updated_at]
       description: |
-        What one machine client may ask one API for, as itself: the whole authorization decision of
-        the client credentials grant. A request beyond it is refused, and an omitted `scope` is all
-        of it.
+        What one client may ask one API for. A client grant (`subject_type: client`) is what a
+        machine client holds as itself: the whole authorization decision of the client credentials
+        grant. A request beyond it is refused, and an omitted `scope` is all of it. A user grant
+        (`subject_type: user`) is the most an application may carry when it acts for a person,
+        read once the API's `user_access` is `granted`.
       properties:
         client_id:
           type: string
@@ -6332,6 +6521,12 @@ components:
         audience:
           type: string
           description: The API's identifier, which the client names in `audience`.
+        subject_type:
+          type: string
+          enum: [client, user]
+          description: |
+            Whom the grant lets the client act as: itself (`client`), or a person it acts for
+            (`user`).
         is_system:
           type: boolean
           description: |
@@ -6471,6 +6666,21 @@ components:
         the consent. A third-party application asks whatever this says. Always on for a
         system API, which no third-party application reaches.
 
+    UserAccess:
+      type: string
+      enum: [all, granted]
+      default: all
+      description: |
+        Which applications may ask for a token for this API on a person's behalf. `all`: every
+        application that may otherwise name it, as before user grants; user grants are kept but
+        not read. `granted`: only applications holding a user grant on it, each up to its grant.
+        An application without one is refused at the authorization endpoint (`access_denied`,
+        before anybody signs in), and when a code is redeemed or a token refreshed
+        (`invalid_grant`). Switching to `granted` revokes the tokens held there for people by
+        applications without a user grant, and those wider than the grant of the application
+        holding them. Grant first, then switch. Chosen from the shell for
+        a system API (409 here).
+
     AllowOpenlyRegisteredClients:
       type: boolean
       description: |
@@ -6553,6 +6763,8 @@ components:
           type: boolean
           default: false
           description: See `ResourceServer.allow_openly_registered_clients`.
+        user_access:
+          $ref: '#/components/schemas/UserAccess'
         access_token_format:
           type: string
           enum: [opaque, jwt]
@@ -6569,7 +6781,8 @@ components:
         A system API may be renamed and nothing else: its permissions are the server's own,
         turning its roles off would hand them to anybody who can sign in, and no
         third-party application reaches it to be asked about, or opened to applications nobody
-        checked (409).
+        checked (409). Which applications may act for people on it is chosen from the shell
+        (`clavia apis:user-access`, 409 here).
       properties:
         name:
           type: string
@@ -6585,6 +6798,8 @@ components:
           type: boolean
         allow_openly_registered_clients:
           type: boolean
+        user_access:
+          $ref: '#/components/schemas/UserAccess'
         access_token_format:
           $ref: '#/components/schemas/AccessTokenFormat'
         mfa_policy:
