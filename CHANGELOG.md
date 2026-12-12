@@ -7,6 +7,19 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **Signing keys' certificates in `@clavia-auth/core/management`** (#81), generated from **Clavia 0.10.0**
+  (`clavia.release` moves from 0.9.0): each token signing key's self-signed X.509 certificate (clavia-auth/clavia#364).
+  - `certificate` (DER, base64), `certificate_sha1`, `certificate_sha256` (lower-case hex) and `certificate_valid_until`
+    on every `SigningKey` that `signingKeys.list()` and `signingKeys.rotate()` return, null for a key retired before it
+    was given one.
+
+### Changed
+
+- **Generated from Clavia 0.10.0.** No method is added, removed or renamed, and no scope is added. `SigningKey` gains
+  four required (nullable) fields, so code that builds one by hand (a test's fixture) has to name them.
+
 ## [0.11.0] - 2026-12-12
 
 User grants in the Management client, generated from Clavia 0.9.0 and tested against it and `edge`: which applications
