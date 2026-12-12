@@ -123,9 +123,10 @@ tags:
     x-displayName: Signing keys
     description: |
       The keys ID tokens, logout tokens and JWT access tokens are signed with, for the
-      `postgres` backend, whose keys this server keeps. Never any key material: the public
-      keys are the JWKS's to publish (`/oidc/jwks.json`), and the private ones never leave the
-      backend. With any other backend the keys live at the provider and are rotated there;
+      `postgres` backend, whose keys this server keeps. Never any private material: the private
+      keys never leave the backend, and the public ones are the JWKS's to publish
+      (`/oidc/jwks.json`). Each key has a self-signed X.509 certificate, given while it signs, with
+      its fingerprints, for relying parties that verify with a certificate. With any other backend the keys live at the provider and are rotated there;
       both operations answer 409.
   - name: saml-keys
     x-displayName: SAML keys
@@ -2407,6 +2408,10 @@ paths:
 
         The active key, and every retired one with when it stopped signing and how long it stays
         published. A retired key stays in the JWKS until every token it signed has expired.
+
+        Each key comes with its certificate and fingerprints, as the JWKS's `x5c` carries it. A key
+        is certified while it is active, the first time anything asks (this list, the JWKS or the
+        rotation that made it); a key retired before then has none.
       security:
         - managementToken: [read:signing_keys]
       responses:
@@ -2439,7 +2444,8 @@ paths:
         A new key signs from now on. The one it replaces stops signing at once and stays in the
         JWKS for the grace period — twice the longest token lifetime, plus a day — so every
         token it signed keeps verifying until it expires. Relying parties that refetch the JWKS
-        on an unknown `kid` find the new key straight away. Recorded as `signing_key.rotated`.
+        on an unknown `kid` find the new key straight away. The new key's certificate is built at
+        once. Recorded as `signing_key.rotated`.
       security:
         - managementToken: [create:signing_keys]
       responses:
@@ -4406,6 +4412,10 @@ components:
           created_at: "2026-03-01T00:00:00Z"
           retired_at: null
           published_until: null
+          certificate: "MIIC0jCCAbqgAwIBAgIQZXhhbXBsZS1ub3QtcmVhbA=="
+          certificate_sha1: "8a7801352bedd6692f9ab1e503f4e7ae41913e2c"
+          certificate_sha256: "5d2c8f0a1b3e7d9c4f6a8b0e2d4c6a8f1e3b5d7c9a0f2e4d6b8c1a3e5f7d9b0c"
+          certificate_valid_until: "2036-03-01T00:00:00Z"
         - kid: "J5xQ2vR8tY3wN6mK9pL1zB4cF7gH0dS2aE5uI8oP3qT"
           algorithm: "RS256"
           status: "retired"
@@ -4413,6 +4423,10 @@ components:
           created_at: "2026-01-15T10:00:00Z"
           retired_at: "2026-03-01T00:00:00Z"
           published_until: "2026-03-03T01:00:00Z"
+          certificate: null
+          certificate_sha1: null
+          certificate_sha256: null
+          certificate_valid_until: null
     SigningKeyRotation:
       summary: A rotation
       value:
@@ -4424,6 +4438,10 @@ components:
           created_at: "2026-03-01T00:00:00Z"
           retired_at: null
           published_until: null
+          certificate: "MIIC0jCCAbqgAwIBAgIQZXhhbXBsZS1ub3QtcmVhbA=="
+          certificate_sha1: "8a7801352bedd6692f9ab1e503f4e7ae41913e2c"
+          certificate_sha256: "5d2c8f0a1b3e7d9c4f6a8b0e2d4c6a8f1e3b5d7c9a0f2e4d6b8c1a3e5f7d9b0c"
+          certificate_valid_until: "2036-03-01T00:00:00Z"
         retired:
           kid: "J5xQ2vR8tY3wN6mK9pL1zB4cF7gH0dS2aE5uI8oP3qT"
           algorithm: "RS256"
@@ -4432,6 +4450,10 @@ components:
           created_at: "2026-01-15T10:00:00Z"
           retired_at: "2026-03-01T00:00:00Z"
           published_until: "2026-03-03T01:00:00Z"
+          certificate: null
+          certificate_sha1: null
+          certificate_sha256: null
+          certificate_valid_until: null
     SamlKeys:
       summary: A pair in use, the next one published
       value:
@@ -4864,7 +4886,8 @@ components:
     SigningKey:
       type: object
       additionalProperties: false
-      required: [kid, algorithm, status, published, created_at, retired_at, published_until]
+      required: [kid, algorithm, status, published, created_at, retired_at, published_until, certificate,
+        certificate_sha1, certificate_sha256, certificate_valid_until]
       properties:
         kid:
           type: string
@@ -4890,6 +4913,29 @@ components:
           format: date-time
           nullable: true
           description: When a retired key leaves the JWKS; null for the active key.
+        certificate:
+          type: string
+          nullable: true
+          description: |
+            The key's self-signed X.509 certificate, DER in base64 (the JWKS's `x5c`), for relying parties
+            that verify with a certificate; wrap it at 64 columns between `BEGIN CERTIFICATE` lines for a
+            PEM. It holds the public key only. Built the first time it is asked for while the key is active,
+            then never changed; null for a key retired before then.
+        certificate_sha1:
+          type: string
+          nullable: true
+          description: |
+            SHA-1 of the certificate's DER, lower-case hex: the fingerprint, or `x5t`, some relying parties
+            are configured with. A name to compare, not a reason to trust.
+        certificate_sha256:
+          type: string
+          nullable: true
+          description: SHA-256 of the certificate's DER, lower-case hex.
+        certificate_valid_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: The certificate's `notAfter`, ten years after it was built.
     SigningKeyRotation:
       type: object
       additionalProperties: false
@@ -4902,7 +4948,8 @@ components:
           nullable: true
           description: The key that was active, now retired; null when there was none.
           additionalProperties: false
-          required: [kid, algorithm, status, published, created_at, retired_at, published_until]
+          required: [kid, algorithm, status, published, created_at, retired_at, published_until, certificate,
+            certificate_sha1, certificate_sha256, certificate_valid_until]
           properties:
             kid:
               type: string
@@ -4923,6 +4970,20 @@ components:
             published_until:
               type: string
               format: date-time
+            certificate:
+              type: string
+              nullable: true
+              description: Its certificate, if it was given one, as for any key.
+            certificate_sha1:
+              type: string
+              nullable: true
+            certificate_sha256:
+              type: string
+              nullable: true
+            certificate_valid_until:
+              type: string
+              format: date-time
+              nullable: true
     Problem:
       description: An RFC 9457 problem document.
       type: object
