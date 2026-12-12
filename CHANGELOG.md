@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-13
+
+Signing key rotation in the Management client, generated from Clavia 0.11.0 and tested against it and `edge`: a next
+key published before it signs, and revocation. **`signingKeys.rotate()` now takes its body first** (see Changed);
+nothing else to change in an application that doesn't build a `SigningKey` by hand.
+
 ### Added
 
 - **Signing key rotation in `@clavia-auth/core/management`** (#84), generated from **Clavia 0.11.0**
@@ -369,7 +375,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.9.0...v0.10.0
