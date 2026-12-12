@@ -123,11 +123,16 @@ tags:
     x-displayName: Signing keys
     description: |
       The keys ID tokens, logout tokens and JWT access tokens are signed with, for the
-      `postgres` backend, whose keys this server keeps. Never any private material: the private
-      keys never leave the backend, and the public ones are the JWKS's to publish
-      (`/oidc/jwks.json`). Each key has a self-signed X.509 certificate, given while it signs, with
-      its fingerprints, for relying parties that verify with a certificate. With any other backend the keys live at the provider and are rotated there;
-      both operations answer 409.
+      `postgres` backend, whose keys this server keeps. A key goes **next → active → retired**:
+      the next key is published before it signs, so relying parties that pin keys can add it;
+      a rotation promotes it and makes a new one. A key that may be compromised is **revoked**:
+      out of the JWKS at once, with every JWT access token it signed, alone once retired or by
+      *rotate and revoke*, under `delete:signing_keys`. Never any private material: the private keys
+      never leave the backend, and the public ones are the JWKS's to publish
+      (`/oidc/jwks.json`). Each key has a self-signed X.509 certificate with its fingerprints,
+      given while it is next or active, for relying parties that verify with a certificate.
+      With any other backend the keys live at the provider and are rotated there; every
+      operation here answers 409.
   - name: saml-keys
     x-displayName: SAML keys
     description: |
@@ -2406,8 +2411,9 @@ paths:
       description: |
         The signing keys, newest first.
 
-        The active key, and every retired one with when it stopped signing and how long it stays
-        published. A retired key stays in the JWKS until every token it signed has expired.
+        The next key, the active key, and every retired one with when it stopped signing and how
+        long it stays published, in that order. A retired key stays in the JWKS until every token
+        it signed has expired.
 
         Each key comes with its certificate and fingerprints, as the JWKS's `x5c` carries it. A key
         is certified while it is active, the first time anything asks (this list, the JWKS or the
@@ -2441,16 +2447,37 @@ paths:
       operationId: rotateSigningKey
       summary: Rotate the signing key
       description: |
-        A new key signs from now on. The one it replaces stops signing at once and stays in the
-        JWKS for the grace period — twice the longest token lifetime, plus a day — so every
-        token it signed keeps verifying until it expires. Relying parties that refetch the JWKS
-        on an unknown `kid` find the new key straight away. The new key's certificate is built at
-        once. Recorded as `signing_key.rotated`.
+        The next key signs from now on: relying parties that pinned it already have it. The key
+        it replaces stops signing at once and stays in the JWKS for the grace period — twice the
+        longest token lifetime, plus a day — so every token it signed keeps verifying until it
+        expires. A new next key is made and published at once. On a server with no next key yet,
+        a fresh key signs instead, which relying parties that refetch the JWKS on an unknown
+        `kid` find straight away. Recorded as `signing_key.rotated`.
+
+        **Rotate and revoke**, `{"revoke": true}`, is for a key that may be compromised, and needs
+        `delete:signing_keys` as well: a **fresh** key signs (never the next key, which the same
+        compromise would have exposed), the active and next keys are **revoked** — out of the JWKS
+        at once, and every JWT access token the active key signed refused by introspection,
+        userinfo and this API — and a new next key is made. A relying party that cached the JWKS
+        keeps a revoked key until its copy expires (`Cache-Control`, an hour). Sessions and refresh
+        tokens carry on, and their next tokens are signed by the fresh key. Recorded as
+        `signing_key.rotated` and one `signing_key.revoked` per key; `409` when no key is active.
       security:
         - managementToken: [create:signing_keys]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SigningKeyRotationRequest'
+            examples:
+              RotateAndRevoke:
+                summary: Rotate and revoke
+                value:
+                  revoke: true
       responses:
         '200':
-          description: The key that signs now, and the one it replaced.
+          description: The key that signs now, the one it replaced, the new next key, and any key revoked.
           content:
             application/json:
               schema:
@@ -2468,6 +2495,81 @@ paths:
           $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/signing-keys/next:
+    post:
+      tags: [signing-keys]
+      operationId: prepareNextSigningKey
+      summary: Prepare a next signing key
+      description: |
+        A next key for a server that has none, which is the case after upgrading from a release
+        without next keys: published from now on, with its certificate, and promoted by the next
+        rotation. `409` when there is a next key already: a rotation promotes it and makes the
+        one after. Recorded as `signing_key.created`.
+      security:
+        - managementToken: [create:signing_keys]
+      responses:
+        '201':
+          description: The next key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigningKey'
+              examples:
+                NextSigningKey:
+                  $ref: '#/components/examples/NextSigningKey'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/signing-keys/{kid}/revoke:
+    parameters:
+      - name: kid
+        in: path
+        required: true
+        description: The key's RFC 7638 thumbprint, as the list names it.
+        schema:
+          type: string
+    post:
+      tags: [signing-keys]
+      operationId: revokeSigningKey
+      summary: Revoke a retired signing key
+      description: |
+        For a key found compromised after it was rotated away normally: it leaves the JWKS at once,
+        rather than at the end of its grace, and every JWT access token it signed is refused by
+        introspection, userinfo and this API. A relying party that cached the JWKS keeps it until its
+        copy expires (an hour). `409` for the active or the next key: rotate and revoke replaces them
+        (`POST /api/v1/signing-keys/rotate` with `{"revoke": true}`). Revoking a revoked key changes
+        nothing. Recorded as `signing_key.revoked`.
+      security:
+        - managementToken: [delete:signing_keys]
+      responses:
+        '200':
+          description: The key, revoked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigningKey'
+              examples:
+                RevokedSigningKey:
+                  $ref: '#/components/examples/RevokedSigningKey'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /api/v1/saml-keys:
     get:
@@ -3329,6 +3431,7 @@ components:
             read:audit_events: Read the audit trail
             read:signing_keys: View the keys tokens are signed with
             create:signing_keys: Rotate the signing key
+            delete:signing_keys: Revoke signing keys, alone or by rotate and revoke
             read:initial_access_tokens: View the initial access tokens issued
             create:initial_access_tokens: Issue initial access tokens, which register third-party clients
             delete:initial_access_tokens: Revoke initial access tokens
@@ -4403,15 +4506,30 @@ components:
       value:
         user_ids: ["3f8e2d1c-5b4a-4c9e-8d7f-6a5b4c3d2e1f", "9b2c7e4a-1d3f-4a6b-9c8e-2f1a0b3c4d5e"]
     SigningKeys:
-      summary: The active key and the one it replaced
+      summary: The next key, the active key and the one it replaced
       value:
+        - kid: "q2P8mYcR4tVxW6zB9nK3jL7fH1sD5gA0uE4iO8pT2wQ"
+          algorithm: "RS256"
+          status: "next"
+          published: true
+          created_at: "2026-03-01T00:00:00Z"
+          activated_at: null
+          retired_at: null
+          published_until: null
+          revoked_at: null
+          certificate: "MIIC0jCCAbqgAwIBAgIQbmV4dC1ub3QtcmVhbA=="
+          certificate_sha1: "3c1f7e9a2b4d6f8a0c2e4b6d8f0a1c3e5b7d9f2a"
+          certificate_sha256: "9e1d3c5b7a9f2e4d6c8b0a1f3e5d7c9b2a4f6e8d0c1b3a5f7e9d2c4b6a8f0e1d"
+          certificate_valid_until: "2036-03-01T00:00:00Z"
         - kid: "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
           algorithm: "RS256"
           status: "active"
           published: true
-          created_at: "2026-03-01T00:00:00Z"
+          created_at: "2026-01-20T00:00:00Z"
+          activated_at: "2026-03-01T00:00:00Z"
           retired_at: null
           published_until: null
+          revoked_at: null
           certificate: "MIIC0jCCAbqgAwIBAgIQZXhhbXBsZS1ub3QtcmVhbA=="
           certificate_sha1: "8a7801352bedd6692f9ab1e503f4e7ae41913e2c"
           certificate_sha256: "5d2c8f0a1b3e7d9c4f6a8b0e2d4c6a8f1e3b5d7c9a0f2e4d6b8c1a3e5f7d9b0c"
@@ -4421,8 +4539,10 @@ components:
           status: "retired"
           published: true
           created_at: "2026-01-15T10:00:00Z"
+          activated_at: "2026-01-15T10:00:00Z"
           retired_at: "2026-03-01T00:00:00Z"
           published_until: "2026-03-03T01:00:00Z"
+          revoked_at: null
           certificate: null
           certificate_sha1: null
           certificate_sha256: null
@@ -4435,9 +4555,11 @@ components:
           algorithm: "RS256"
           status: "active"
           published: true
-          created_at: "2026-03-01T00:00:00Z"
+          created_at: "2026-01-20T00:00:00Z"
+          activated_at: "2026-03-01T00:00:00Z"
           retired_at: null
           published_until: null
+          revoked_at: null
           certificate: "MIIC0jCCAbqgAwIBAgIQZXhhbXBsZS1ub3QtcmVhbA=="
           certificate_sha1: "8a7801352bedd6692f9ab1e503f4e7ae41913e2c"
           certificate_sha256: "5d2c8f0a1b3e7d9c4f6a8b0e2d4c6a8f1e3b5d7c9a0f2e4d6b8c1a3e5f7d9b0c"
@@ -4448,12 +4570,61 @@ components:
           status: "retired"
           published: true
           created_at: "2026-01-15T10:00:00Z"
+          activated_at: "2026-01-15T10:00:00Z"
           retired_at: "2026-03-01T00:00:00Z"
           published_until: "2026-03-03T01:00:00Z"
+          revoked_at: null
           certificate: null
           certificate_sha1: null
           certificate_sha256: null
           certificate_valid_until: null
+        next:
+          kid: "q2P8mYcR4tVxW6zB9nK3jL7fH1sD5gA0uE4iO8pT2wQ"
+          algorithm: "RS256"
+          status: "next"
+          published: true
+          created_at: "2026-03-01T00:00:00Z"
+          activated_at: null
+          retired_at: null
+          published_until: null
+          revoked_at: null
+          certificate: "MIIC0jCCAbqgAwIBAgIQbmV4dC1ub3QtcmVhbA=="
+          certificate_sha1: "3c1f7e9a2b4d6f8a0c2e4b6d8f0a1c3e5b7d9f2a"
+          certificate_sha256: "9e1d3c5b7a9f2e4d6c8b0a1f3e5d7c9b2a4f6e8d0c1b3a5f7e9d2c4b6a8f0e1d"
+          certificate_valid_until: "2036-03-01T00:00:00Z"
+        revoked: []
+    NextSigningKey:
+      summary: A next key, published before it signs
+      value:
+        kid: "q2P8mYcR4tVxW6zB9nK3jL7fH1sD5gA0uE4iO8pT2wQ"
+        algorithm: "RS256"
+        status: "next"
+        published: true
+        created_at: "2026-03-01T00:00:00Z"
+        activated_at: null
+        retired_at: null
+        published_until: null
+        revoked_at: null
+        certificate: "MIIC0jCCAbqgAwIBAgIQbmV4dC1ub3QtcmVhbA=="
+        certificate_sha1: "3c1f7e9a2b4d6f8a0c2e4b6d8f0a1c3e5b7d9f2a"
+        certificate_sha256: "9e1d3c5b7a9f2e4d6c8b0a1f3e5d7c9b2a4f6e8d0c1b3a5f7e9d2c4b6a8f0e1d"
+        certificate_valid_until: "2036-03-01T00:00:00Z"
+    RevokedSigningKey:
+      summary: A retired key, revoked
+      value:
+        kid: "J5xQ2vR8tY3wN6mK9pL1zB4cF7gH0dS2aE5uI8oP3qT"
+        algorithm: "RS256"
+        status: "revoked"
+        published: false
+        created_at: "2026-01-15T10:00:00Z"
+        activated_at: "2026-01-15T10:00:00Z"
+        retired_at: "2026-03-01T00:00:00Z"
+        published_until: "2026-03-02T08:30:00Z"
+        revoked_at: "2026-03-02T08:30:00Z"
+        certificate: null
+        certificate_sha1: null
+        certificate_sha256: null
+        certificate_valid_until: null
     SamlKeys:
       summary: A pair in use, the next one published
       value:
@@ -4886,8 +5057,8 @@ components:
     SigningKey:
       type: object
       additionalProperties: false
-      required: [kid, algorithm, status, published, created_at, retired_at, published_until, certificate,
-        certificate_sha1, certificate_sha256, certificate_valid_until]
+      required: [kid, algorithm, status, published, created_at, activated_at, retired_at, published_until,
+        revoked_at, certificate, certificate_sha1, certificate_sha256, certificate_valid_until]
       properties:
         kid:
           type: string
@@ -4897,13 +5068,24 @@ components:
           enum: [RS256]
         status:
           type: string
-          enum: [active, retired]
+          enum: [next, active, retired, revoked]
+          description: |
+            `next` is published and signs no token until a rotation promotes it; `active` signs
+            every new token; `retired` signs nothing and stays published until its tokens expire;
+            `revoked` was withdrawn at once, is never published again, and its JWT access tokens are
+            refused.
         published:
           type: boolean
           description: Whether the key is in the JWKS now.
         created_at:
           type: string
           format: date-time
+          description: When it was made, and published.
+        activated_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it started signing; null for the next key.
         retired_at:
           type: string
           format: date-time
@@ -4912,7 +5094,14 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: When a retired key leaves the JWKS; null for the active key.
+          description: |
+            When a retired key leaves the JWKS, or a revoked key left it; null for the next and the
+            active key.
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was revoked; null unless it is.
         certificate:
           type: string
           nullable: true
@@ -4936,20 +5125,38 @@ components:
           format: date-time
           nullable: true
           description: The certificate's `notAfter`, ten years after it was built.
+    SigningKeyRotationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revoke:
+          type: boolean
+          description: |
+            Rotate and revoke: a fresh key signs, and the active and next keys are revoked at once.
+            Needs `delete:signing_keys` as well as `create:signing_keys`.
     SigningKeyRotation:
       type: object
       additionalProperties: false
-      required: [active, retired]
+      required: [active, retired, next, revoked]
       properties:
         active:
           $ref: '#/components/schemas/SigningKey'
+        next:
+          $ref: '#/components/schemas/SigningKey'
+        revoked:
+          type: array
+          description: |
+            The keys rotate and revoke withdrew: the key that was active, and the next key if there was
+            one. Empty for a rotation that revoked nothing; `retired` is null when it did.
+          items:
+            $ref: '#/components/schemas/SigningKey'
         retired:
           type: object
           nullable: true
           description: The key that was active, now retired; null when there was none.
           additionalProperties: false
-          required: [kid, algorithm, status, published, created_at, retired_at, published_until, certificate,
-            certificate_sha1, certificate_sha256, certificate_valid_until]
+          required: [kid, algorithm, status, published, created_at, activated_at, retired_at, published_until,
+            revoked_at, certificate, certificate_sha1, certificate_sha256, certificate_valid_until]
           properties:
             kid:
               type: string
@@ -4964,12 +5171,20 @@ components:
             created_at:
               type: string
               format: date-time
+            activated_at:
+              type: string
+              format: date-time
             retired_at:
               type: string
               format: date-time
             published_until:
               type: string
               format: date-time
+            revoked_at:
+              type: string
+              format: date-time
+              nullable: true
+              description: Always null here; a revoked key is under `revoked`.
             certificate:
               type: string
               nullable: true
@@ -5108,7 +5323,7 @@ components:
           format: uuid
         type:
           type: string
-          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, client.grant_revoked, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled]
+          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, client.grant_revoked, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, signing_key.revoked, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled]
         occurred_at:
           type: string
           format: date-time

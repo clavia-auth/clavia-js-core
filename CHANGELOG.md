@@ -7,6 +7,27 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **Signing key rotation in `@clavia-auth/core/management`** (#84), generated from **Clavia 0.11.0**
+  (`clavia.release` moves from 0.10.0): a next key published before it signs, and revocation
+  (clavia-auth/clavia `docs/design/signing-key-rotation.md`).
+  - `signingKeys.prepareNext()` makes a next key for a server that has none (`409` when there is one).
+  - `signingKeys.rotate({ revoke: true })` rotates and revokes: a fresh key signs, the active and next keys are revoked
+    and listed in the answer's `revoked`. Without a body, the rotation promotes the next key as before.
+  - `signingKeys.revoke(kid)` revokes a retired key (`404` unknown, `409` for the active or next key).
+  - `SigningKey.status` gains `next` and `revoked`, and every key `activated_at` and `revoked_at`; the rotation's
+    answer names the new `next` key.
+  - The scope `delete:signing_keys` in `MANAGEMENT_SCOPES`, and the audit event type `signing_key.revoked`.
+
+### Changed
+
+- **Generated from Clavia 0.11.0.** No method is removed or renamed, but **`signingKeys.rotate()` takes a body
+  first**: `rotate(body?, options?)`. A call that passed only options, `rotate({ signal })`, must now pass
+  `rotate(undefined, { signal })`. `SigningKey` and `SigningKeyRotation` gain required fields, so code that builds one
+  by hand has to name them. An application that asks for every scope must have `delete:signing_keys` registered on its
+  Clavia (`management-api:register`).
+
 ## [0.12.0] - 2026-12-12
 
 Signing keys' certificates in the Management client, generated from Clavia 0.10.0 and tested against it and `edge`.
