@@ -7,6 +7,27 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-13
+
+Encrypted authorization requests in the Management client, generated from Clavia 0.13.0 and tested against it and
+`edge`: the server's encryption keys, and what an application encrypts its requests with. Nothing to change in an
+application that doesn't build a `Client` by hand.
+
+### Added
+
+- **The encryption keys** (#92; Clavia's JWE request objects, RFC 9101 §6.1). `encryptionKeys.list()`
+  (`read:signing_keys`), `encryptionKeys.rotate()` and `encryptionKeys.prepareNext()` (`create:signing_keys`), with
+  `EncryptionKey` and `EncryptionKeyRotation`. Each answers `409` where the keys are held in a KMS.
+- **What an application encrypts with.** `Client`, `ClientCreate` and `ClientUpdate` carry
+  `request_object_encryption_alg` (`RequestObjectEncryptionAlg`: `RSA-OAEP-256`) and `request_object_encryption_enc`
+  (`RequestObjectEncryptionEnc`: `A256GCM`, `A128GCM`, `A256CBC-HS512` or `A128CBC-HS256`), both nullable. No scope
+  changes.
+
+### Changed
+
+- **Generated from Clavia 0.13.0** (`CONTRACT_RELEASE`), rather than 0.12.0. `Client`'s two new members are required in
+  an answer: a `Client` built by hand, in a test say, needs them.
+
 ## [0.14.0] - 2026-12-13
 
 Signed authorization requests in the Management client, generated from Clavia 0.12.0 and tested against it and `edge`:
@@ -410,7 +431,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.12.0...v0.13.0
