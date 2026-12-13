@@ -503,3 +503,52 @@ describe("handle", () => {
     expect((await clavia.handle(new Request(`${APP}/auth/sign-in`))).status).toBe(404);
   });
 });
+
+describe("an ID token signed by a key published since the keys were fetched (OIDC Core §10.1.1, #87)", () => {
+  const keyFetches = (fake: FakeProvider) =>
+    fake.requests.filter((request) => request.url.pathname === "/.well-known/jwks.json").length;
+
+  it("is accepted after one fetch of the keys, a few seconds after the last", async () => {
+    // As after Clavia's rotate and revoke: a fresh key signs before anyone has it.
+    const setup = await setUp();
+    expect((await signIn(setup)).status).toBe(303);
+    const fetched = keyFetches(setup.fake);
+    await setup.fake.rotateKeys();
+    setup.time.advance(6_000);
+
+    const response = await signIn(setup);
+
+    expect(response.status).toBe(303);
+    expect(setup.created).toHaveLength(2);
+    expect(keyFetches(setup.fake)).toBe(fetched + 1);
+  });
+
+  it("keeps the keys it fetched: the next sign-in fetches nothing", async () => {
+    const setup = await setUp();
+    await signIn(setup);
+    await setup.fake.rotateKeys();
+    setup.time.advance(6_000);
+    await signIn(setup);
+    const fetched = keyFetches(setup.fake);
+
+    expect((await signIn(setup)).status).toBe(303);
+    expect(keyFetches(setup.fake)).toBe(fetched);
+  });
+
+  it("is refused within seconds of the last fetch, and a stream of unknown kids fetches once per interval", async () => {
+    const setup = await setUp();
+    await signIn(setup);
+    const fetched = keyFetches(setup.fake);
+
+    setup.fake.next.idToken = { header: { kid: "made-up-1" } };
+    expect((await signIn(setup)).status).toBe(502);
+    expect(keyFetches(setup.fake)).toBe(fetched);
+
+    setup.time.advance(5_000);
+    setup.fake.next.idToken = { header: { kid: "made-up-2" } };
+    expect((await signIn(setup)).status).toBe(502);
+    setup.fake.next.idToken = { header: { kid: "made-up-3" } };
+    expect((await signIn(setup)).status).toBe(502);
+    expect(keyFetches(setup.fake)).toBe(fetched + 1);
+  });
+});

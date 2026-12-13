@@ -5,12 +5,12 @@ import { importJWK, type JWK } from "jose";
 import * as oauth from "oauth4webapi";
 
 import type { Clock } from "../clock.js";
+import { UNKNOWN_KID_REFETCH_MS } from "../key-refetch.js";
 
 /** Discovery is kept for its `max-age`, at most a day; an hour when the issuer gives none. */
 const MOST_DISCOVERY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_DISCOVERY_MS = 60 * 60 * 1000;
-/** The keys are fetched again on an unknown `kid` at most once a minute, and every five minutes. */
-const KEYS_REFETCH_MS = 60_000;
+/** The keys are fetched again every five minutes, and on an unknown `kid` (`key-refetch.ts`). */
 const KEYS_MAX_AGE_MS = 5 * 60_000;
 
 /**
@@ -75,7 +75,7 @@ export class Issuer {
   /**
    * The issuer's key named `kid`, imported for its own algorithm, or `null` when the issuer has no such key or the
    * key's algorithm is not `alg`: the algorithm is the key's, never the token header's. An unknown `kid` fetches
-   * the keys again, at most once a minute.
+   * the keys again, at most every {@link UNKNOWN_KID_REFETCH_MS} (OpenID Connect Core §10.1.1).
    */
   async key(kid: string, alg: string): Promise<CryptoKey | Uint8Array | null> {
     const now = this.#settings.clock.now();
@@ -83,7 +83,7 @@ export class Issuer {
       this.#keys = { keys: await this.#fetchKeys(), at: now };
     }
     let jwk = this.#keys.keys.find((candidate) => candidate.kid === kid);
-    if (jwk === undefined && now - this.#keys.at >= KEYS_REFETCH_MS) {
+    if (jwk === undefined && now - this.#keys.at >= UNKNOWN_KID_REFETCH_MS) {
       this.#keys = { keys: await this.#fetchKeys(), at: now };
       jwk = this.#keys.keys.find((candidate) => candidate.kid === kid);
     }

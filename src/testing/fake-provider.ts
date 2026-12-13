@@ -134,6 +134,18 @@ export interface FakeProvider {
   /** How many times its introspection endpoint was asked. */
   readonly introspections: number;
   /**
+   * Replaces its signing keys at once, as Clavia's rotate and revoke does: every token from now on is signed by new
+   * keys with new `kid`s, and its JWKS publishes them instead of the old ones. A client holding the old key set
+   * meets a `kid` it has never seen.
+   *
+   * @example
+   * ```ts
+   * await fake.rotateKeys();
+   * // The next ID token names a kid the client's cached keys lack: it fetches them again (OIDC Core §10.1.1).
+   * ```
+   */
+  rotateKeys(): Promise<void>;
+  /**
    * The browser at the authorization endpoint: given where the sign-in sent it, the callback URL the provider
    * sends it back to, with a code, the `state` and (by default) `iss`. `error` answers with that error instead;
    * `iss` and `state` replace what is sent back.
@@ -200,10 +212,12 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   const authorizations: URLSearchParams[] = [];
 
   /** The EC key: API tokens, and ID and logout tokens when `signingAlgorithm` is ES256. */
-  const signing = await keyPair("fake-key", "ES256");
+  let signing = await keyPair("fake-key", "ES256");
   const foreign = await keyPair("fake-key", "ES256");
   /** The RSA key: ID and logout tokens by default. */
-  const signingRsa = await keyPair("fake-rsa-key", "RS256");
+  let signingRsa = await keyPair("fake-rsa-key", "RS256");
+  /** How many times `rotateKeys()` replaced the keys: the new keys' `kid`s say so. */
+  let rotations = 0;
   const foreignRsa = await keyPair("fake-rsa-key", "RS256");
   const tokenAlgorithm = options.signingAlgorithm ?? "RS256";
   /** The key, and its foreign twin, an ID or logout token is signed with: as configured, or the other algorithm. */
@@ -591,6 +605,11 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
       return jwt(header, claims, signedWith === "none" ? null : signedWith === "foreign" ? foreign : signing);
     },
     authorizations,
+    async rotateKeys() {
+      rotations += 1;
+      signing = await keyPair(`fake-key-${String(rotations)}`, "ES256");
+      signingRsa = await keyPair(`fake-rsa-key-${String(rotations)}`, "RS256");
+    },
     async logoutToken(tampering = {}) {
       const now = Math.floor(clock.now() / 1000);
       const claims: Record<string, unknown> = {

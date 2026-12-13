@@ -156,7 +156,7 @@ describe("a JWT access token", () => {
     expect(error.reason).toBe("invalid_token");
   });
 
-  it("fetches the keys again for an unknown kid at most once a minute", async () => {
+  it("fetches the keys again for an unknown kid at most every five seconds", async () => {
     const { fake, verifier, time } = await setUp();
     await verifier.verify(bearer(await fake.apiToken()));
     const keys = () => fake.requests.filter((request) => request.url.pathname.endsWith("/jwks.json")).length;
@@ -166,9 +166,18 @@ describe("a JWT access token", () => {
     await refusal(verifier.verify(bearer(unknown)));
     expect(keys()).toBe(1);
 
-    time.advance(61_000);
+    time.advance(5_000);
     await refusal(verifier.verify(bearer(unknown)));
     expect(keys()).toBe(2);
+  });
+
+  it("accepts a token signed by a key published since the keys were fetched (#87)", async () => {
+    const { fake, verifier, time } = await setUp();
+    await verifier.verify(bearer(await fake.apiToken()));
+    await fake.rotateKeys();
+    time.advance(6_000);
+
+    await expect(verifier.verify(bearer(await fake.apiToken()))).resolves.toBeDefined();
   });
 });
 
