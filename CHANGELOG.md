@@ -7,6 +7,16 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A key published seconds ago is fetched, not refused for a minute** (#87). A token naming a `kid` the cached keys
+  lack fetches the issuer's keys again once they are more than five seconds old, rather than a minute
+  (`UNKNOWN_KID_REFETCH_MS`; OpenID Connect Core 1.0 §10.1.1): for ID tokens at sign-in and refresh, logout tokens,
+  and an API's access tokens. After Clavia's rotate and revoke, a fresh key signs before anyone has it, and every
+  sign-in within a minute of the last fetch failed (`provider_error`), the operator's own included. A stream of tokens
+  naming made-up `kid`s still costs at most one fetch every five seconds. `fakeProvider()` gains `rotateKeys()`, to
+  test it.
+
 ## [0.13.0] - 2026-12-13
 
 Signing key rotation in the Management client, generated from Clavia 0.11.0 and tested against it and `edge`: a next

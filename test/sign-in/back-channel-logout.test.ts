@@ -151,7 +151,7 @@ describe("back-channel logout", () => {
     expect((await logout({ claims: { jti: "kept" } })).status).toBe(200);
   });
 
-  it("fetches the issuer's keys again for a kid it does not know, once a minute at most", async () => {
+  it("fetches the issuer's keys again for a kid it does not know, once every five seconds at most", async () => {
     const { fake, logout, time } = await setUp();
     const keys = () => fake.requests.filter((request) => request.url.pathname === "/.well-known/jwks.json").length;
     expect((await logout()).status).toBe(200);
@@ -161,9 +161,19 @@ describe("back-channel logout", () => {
     await logout({ header: { kid: "rotated-2" } });
     expect(keys()).toBe(fetched);
 
-    time.advance(61_000);
+    time.advance(5_000);
     await logout({ header: { kid: "rotated-3" } });
     expect(keys()).toBe(fetched + 1);
+  });
+
+  it("accepts a logout token signed by a key published since the keys were fetched (#87)", async () => {
+    const { fake, signIn, logout, time } = await setUp();
+    await signIn();
+    expect((await logout()).status).toBe(200);
+    await fake.rotateKeys();
+    time.advance(6_000);
+
+    expect((await logout()).status).toBe(200);
   });
 
   it("checks a logout token with no call to the issuer once its keys are known, discovery past its max-age too", async () => {
@@ -190,7 +200,7 @@ describe("back-channel logout", () => {
     expect(fake.requests.length).toBe(calls);
   });
 
-  it("fetches the keys once for a kid none of the held keys has, then not again within the minute", async () => {
+  it("fetches the keys once for a kid none of the held keys has, then not again within five seconds", async () => {
     const { fake, signIn, logout } = await setUp();
     await signIn();
     const keys = () => fake.requests.filter((request) => request.url.pathname === "/.well-known/jwks.json").length;

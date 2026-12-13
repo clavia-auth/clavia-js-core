@@ -1,6 +1,7 @@
 import { decodeJwt } from "jose";
 import * as oauth from "oauth4webapi";
 
+import { UNKNOWN_KID_REFETCH_MS } from "../key-refetch.js";
 import type { Person, Session, SignInAttempt } from "../session/values.js";
 import { DpopHandles, withNonce } from "./dpop.js";
 import type { Settings } from "./options.js";
@@ -41,8 +42,11 @@ export class Provider {
   readonly #settings: Settings;
   #server: { readonly metadata: oauth.AuthorizationServer; readonly until: number } | null = null;
   #pending: Promise<oauth.AuthorizationServer> | null = null;
-  /** The issuer's keys: fetched again on an unknown `kid` at most once a minute, and every five minutes. */
-  readonly #jwks: oauth.JWKSCacheInput = {};
+  /**
+   * The issuer's keys: fetched again every five minutes (oauth4webapi), and on an unknown `kid` once they are more
+   * than {@link UNKNOWN_KID_REFETCH_MS} old (here, since oauth4webapi waits a minute).
+   */
+  #jwks: oauth.JWKSCacheInput = {};
   /**
    * When the keys in `#jwks` were fetched, on the core's clock: oauth4webapi dates them (`uat`) by the system clock,
    * which the core's clock need not be, so the change of `uat` is what is watched.
@@ -86,8 +90,46 @@ export class Provider {
       : null;
   }
 
-  /** Checks the ID token's signature against the issuer's keys, noting when they were fetched again. */
+  /**
+   * Checks the ID token's signature against the issuer's keys. A `kid` none of them has fetches the keys again
+   * (OpenID Connect Core §10.1.1) when they are more than {@link UNKNOWN_KID_REFETCH_MS} old: oauth4webapi would wait
+   * a minute, and a key signs before anyone has it after a rotate and revoke (#87).
+   */
   async #validateSignature(server: oauth.AuthorizationServer, response: Response): Promise<void> {
+    try {
+      await this.#checkSignature(server, response);
+    } catch (error) {
+      const fetched = this.#jwksFetched;
+      if (
+        !(error instanceof oauth.OperationProcessingError) ||
+        error.code !== oauth.KEY_SELECTION ||
+        fetched === null ||
+        this.#settings.clock.now() - fetched.at < UNKNOWN_KID_REFETCH_MS
+      ) {
+        throw error;
+      }
+      // oauth4webapi keeps the keys in this cache, and in a cache of its own keyed by the server's metadata: a copy
+      // of the metadata, with this cache emptied, makes it fetch them. The copy is then the metadata kept, so the
+      // next check finds the keys fetched now rather than the old ones under the old object.
+      const copy = { ...server };
+      if (this.#server?.metadata === server) {
+        this.#server = { metadata: copy, until: this.#server.until };
+      }
+      this.#jwks = {};
+      try {
+        await this.#checkSignature(copy, response);
+      } finally {
+        // oauth4webapi dates keys in whole seconds of the system clock: a fetch within the same second as the last
+        // leaves `uat` as it was, so the fetch is noted here, or the next unknown `kid` would fetch again at once.
+        if ("uat" in this.#jwks) {
+          this.#jwksFetched = { uat: this.#jwks.uat, at: this.#settings.clock.now() };
+        }
+      }
+    }
+  }
+
+  /** Checks the ID token's signature against the issuer's keys, noting when they were fetched again. */
+  async #checkSignature(server: oauth.AuthorizationServer, response: Response): Promise<void> {
     try {
       await oauth.validateApplicationLevelSignature(server, response, {
         ...this.#http(),

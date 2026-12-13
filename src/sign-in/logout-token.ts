@@ -4,7 +4,7 @@
 //
 // Checking one calls the issuer only when it must: the issuer and its keys come from what the core already holds
 // (the discovery document last read, the keys that checked the ID tokens, the keys kept here), and only a `kid`
-// none of them knows fetches the keys, at most once a minute. An issuer may post the token and wait for the answer
+// none of them knows fetches the keys, at most every few seconds (`key-refetch.ts`). An issuer may post the token and wait for the answer
 // before it answers anything else (the conformance suite does): a call to it from here would wait for ever.
 //
 // Held keys are used for at most an hour after the issuer gave them (#58), then fetched again: a key the issuer
@@ -14,6 +14,7 @@
 import { createLocalJWKSet, decodeProtectedHeader, errors, type JSONWebKeySet, jwtVerify } from "jose";
 
 import { toBase64Url, utf8 } from "../encoding.js";
+import { UNKNOWN_KID_REFETCH_MS } from "../key-refetch.js";
 import type { ReplayCache } from "../session/ports.js";
 import type { Settings } from "./options.js";
 import type { Provider } from "./provider.js";
@@ -25,8 +26,6 @@ export const BACK_CHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backch
 const IAT_WINDOW_SECONDS = 5 * 60;
 /** A `jti` is remembered longer than a token can be accepted, so a replay is always caught. */
 const REPLAY_TTL_SECONDS = 2 * IAT_WINDOW_SECONDS;
-/** The keys are fetched again on an unknown `kid`, at most once a minute. */
-const KEYS_REFETCH_MS = 60_000;
 /** Held keys check a logout token for at most an hour after they were fetched (#58). */
 const KEYS_KNOWN_MS = 60 * 60 * 1000;
 /** Whose sessions a logout token ends: every session of its `sid`, or of its `sub` when it names no `sid`. */
@@ -119,7 +118,7 @@ export class LogoutTokens {
 
   /**
    * The issuer's key for this token, by `kid` and the key's algorithm: from the keys already held, then from those
-   * that checked the ID tokens, and only then fetched, at most once a minute. Keys fetched an hour ago or more are not
+   * that checked the ID tokens, and only then fetched, at most every {@link UNKNOWN_KID_REFETCH_MS}. Keys fetched an hour ago or more are not
    * used: the ID tokens' keys when they are younger, or the issuer's fetched again.
    */
   async #key(
@@ -156,7 +155,7 @@ export class LogoutTokens {
       }
     }
     const fetchedAt = this.#keys.fetchedAt;
-    if (fetchedAt !== null && now - fetchedAt < KEYS_REFETCH_MS) {
+    if (fetchedAt !== null && now - fetchedAt < UNKNOWN_KID_REFETCH_MS) {
       throw new errors.JWKSNoMatchingKey();
     }
     this.#keys = this.#fetched(await this.#fetchKeys(), now);
