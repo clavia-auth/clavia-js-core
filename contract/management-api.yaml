@@ -913,6 +913,9 @@ paths:
 
         `claims` replaces the application's custom claims (`ApplicationClaimMapping`); each refusal
         points at its entry (`/claims/2`), or at `/claims` for the list.
+
+        `jwks` replaces the client's public keys (`ClientJwks`), and `null` removes them; each key refused
+        is pointed at (`/jwks/keys/2`), or `/jwks` for the set.
       security:
         - managementToken: [update:clients]
       requestBody:
@@ -926,6 +929,8 @@ paths:
                 $ref: '#/components/examples/ClientUpdate'
               ClientPasskeyRequired:
                 $ref: '#/components/examples/ClientPasskeyRequired'
+              ClientKeys:
+                $ref: '#/components/examples/ClientKeys'
       responses:
         '200':
           description: The client, as updated.
@@ -3965,6 +3970,17 @@ components:
             in: ["id_token", "userinfo"]
         accent_color: "#0f766e"
         initiate_login_uri: "https://reports.example.com/sign-in"
+        jwks:
+          keys:
+            - kty: "EC"
+              crv: "P-256"
+              x: "MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4"
+              y: "4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"
+              kid: "reports-2026-01"
+              use: "sig"
+        request_object_signing_alg: "ES256"
+        require_signed_request_object: false
+        jwks_uri: null
         logo_version: "3f1c2a9b8d7e6f50"
         registration: null
         created_at: "2026-01-15T10:00:00Z"
@@ -3990,6 +4006,10 @@ components:
         claims: []
         accent_color: null
         initiate_login_uri: null
+        jwks: null
+        request_object_signing_alg: null
+        require_signed_request_object: false
+        jwks_uri: null
         logo_version: null
         registration:
           access: "protected"
@@ -4019,6 +4039,10 @@ components:
             claims: []
             accent_color: null
             initiate_login_uri: null
+            jwks: null
+            request_object_signing_alg: null
+            require_signed_request_object: false
+            jwks_uri: null
             logo_version: null
             registration:
               access: "protected"
@@ -4044,6 +4068,10 @@ components:
             claims: []
             accent_color: null
             initiate_login_uri: null
+            jwks: null
+            request_object_signing_alg: null
+            require_signed_request_object: false
+            jwks_uri: null
             logo_version: null
             registration: null
             created_at: "2026-01-15T10:00:00Z"
@@ -4085,6 +4113,10 @@ components:
         claims: []
         accent_color: null
         initiate_login_uri: "https://reports.example.com/sign-in"
+        jwks: null
+        request_object_signing_alg: null
+        require_signed_request_object: false
+        jwks_uri: null
         logo_version: null
         registration: null
         created_at: "2026-01-15T10:00:00Z"
@@ -4098,6 +4130,18 @@ components:
       summary: A passkey required of everybody signing in through this application
       value:
         mfa_policy: "phishing_resistant"
+    ClientKeys:
+      summary: A public key to verify the application's request objects with
+      value:
+        jwks:
+          keys:
+            - kty: "EC"
+              crv: "P-256"
+              x: "MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4"
+              y: "4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"
+              kid: "reports-2026-01"
+              use: "sig"
+        request_object_signing_alg: "ES256"
     ConnectionNames:
       summary: Email and password, and Google
       value:
@@ -6264,7 +6308,8 @@ components:
       required: [client_id, name, client_type, token_endpoint_auth_method, redirect_uris, grant_types,
         response_types, post_logout_redirect_uris, is_first_party, connections, backchannel_logout_uri,
         backchannel_logout_session_required, require_pkce, mfa_policy, require_pushed_authorization_requests,
-        dpop_bound_access_tokens, accent_color, initiate_login_uri, logo_version, registration, created_at,
+        dpop_bound_access_tokens, accent_color, initiate_login_uri, jwks, request_object_signing_alg,
+        require_signed_request_object, jwks_uri, logo_version, registration, created_at,
         claims]
       properties:
         client_id:
@@ -6339,6 +6384,22 @@ components:
           type: string
           nullable: true
           description: Where it starts a sign-in of its own (see `InitiateLoginUri`); null when it registered none.
+        jwks:
+          allOf:
+            - $ref: '#/components/schemas/ClientJwks'
+          description: The public keys that verify what it signs (see `ClientJwks`); null when it registered none.
+        request_object_signing_alg:
+          allOf:
+            - $ref: '#/components/schemas/RequestObjectSigningAlg'
+          description: The one algorithm its request objects are signed with; null for any its keys suit.
+        require_signed_request_object:
+          type: boolean
+          description: |
+            Whether its authorization requests must come as signed request objects (RFC 9101 §10.5).
+        jwks_uri:
+          type: string
+          nullable: true
+          description: Where it publishes its public keys instead of `jwks` (see `JwksUri`); null when it publishes none.
         logo_version:
           type: string
           nullable: true
@@ -6386,6 +6447,99 @@ components:
         hexadecimal digits, kept in lower case. The text on it is worked out: white or dark ink, whichever
         contrasts more. Its pages are told it by a stylesheet of the sign-in origin, never inline.
 
+    ClientJwks:
+      type: object
+      nullable: true
+      additionalProperties: false
+      required: [keys]
+      description: |
+        The public keys a client registers (`jwks`, RFC 7591 §2): a JSON Web Key Set (RFC 7517 §5) whose keys
+        verify the request objects it signs (RFC 9101); null for none. A client registers these, or a `jwks_uri`
+        where it publishes them, never both. One to ten keys, at most 16 KiB, and no two with the
+        same `kid`. A key without a `kid` can be used only while it is the one key of its kind. Keys are public,
+        so they are shown as kept. Each key the server refuses is a `422` pointing at it (`/jwks/keys/2`) that
+        names the rule broken, never the key.
+      properties:
+        keys:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/ClientJwk'
+
+    ClientJwk:
+      type: object
+      required: [kty]
+      description: |
+        One public key (RFC 7517 §4): an RSA key of 2048 to 8192 bits with an odd exponent of at most four
+        bytes (`n`, `e`), an EC key on P-256 (`crv`, `x`, `y`) or an OKP key on Ed25519 (`crv`, `x`), each
+        value base64url without padding. A key carrying a private member (`d`, `p`, `q`, `dp`, `dq`, `qi`,
+        `oth`, `k`) is refused, never stripped: its private half has left the client, which should replace
+        it. `use` is `sig` and `key_ops` is `["verify"]` when present; `alg`, when present, is one this server
+        accepts and suits the key. Only these members are kept: anything else, a certificate chain
+        included, is dropped.
+      properties:
+        kty:
+          type: string
+          enum: [RSA, EC, OKP]
+        crv:
+          type: string
+          enum: [P-256, Ed25519]
+        n:
+          type: string
+        e:
+          type: string
+        x:
+          type: string
+        y:
+          type: string
+        kid:
+          type: string
+          minLength: 1
+          maxLength: 256
+        use:
+          type: string
+          enum: [sig]
+        key_ops:
+          type: array
+          items:
+            type: string
+            enum: [verify]
+        alg:
+          $ref: '#/components/schemas/RequestObjectSigningAlg'
+
+    RequestObjectSigningAlg:
+      type: string
+      nullable: true
+      enum: [ES256, Ed25519, EdDSA, RS256, null]
+      description: |
+        An algorithm a request object may be signed with: asymmetric only, never `none` or a MAC. `Ed25519`
+        is RFC 9864's name for what `EdDSA` (deprecated) also names. Not PS256, whose verification here
+        costs about a second of CPU. When a client sets one (`request_object_signing_alg`), its request
+        objects use that algorithm only, and at least one of its keys must suit it (422). Null for any
+        algorithm its keys suit.
+
+    JwksUri:
+      type: string
+      minLength: 1
+      maxLength: 2048
+      pattern: '^https://'
+      description: |
+        Where the client publishes the public keys that verify what it signs (`jwks_uri`, RFC 7591 §2), instead of
+        registering them (`jwks`): never both, so setting one removes the other, and sending both is a `422`. An
+        https URL without a fragment, that this server may fetch (not at itself or its internal network, `422`
+        otherwise). What it serves is held to `ClientJwks`'s rules, in at most 64 KiB. It is read when first
+        needed, kept an hour, read again when an object names a key it lacks (at most once a minute), and the
+        last set read stands in while it fails, so a client rotates its keys by changing what the URL serves.
+
+    RequireSignedRequestObject:
+      type: boolean
+      description: |
+        Whether the client's authorization requests must come as signed request objects (RFC 9101 §10.5): anything
+        unsigned is then refused at `/oauth2/par` (`invalid_request`, RFC 9126 §2.3) and at `/oauth2/authorize`.
+        It needs keys, `jwks` or a `jwks_uri`: `true` without them, or removing the keys of a client that requires
+        it, is a `422` here.
+
     InitiateLoginUri:
       type: string
       minLength: 1
@@ -6426,7 +6580,8 @@ components:
       required: [client_id, name, client_type, token_endpoint_auth_method, redirect_uris, grant_types,
         response_types, post_logout_redirect_uris, is_first_party, connections, backchannel_logout_uri,
         backchannel_logout_session_required, require_pkce, mfa_policy, require_pushed_authorization_requests,
-        dpop_bound_access_tokens, accent_color, initiate_login_uri, logo_version, registration, created_at, claims,
+        dpop_bound_access_tokens, accent_color, initiate_login_uri, jwks, request_object_signing_alg,
+        require_signed_request_object, jwks_uri, logo_version, registration, created_at, claims,
         client_secret]
       properties:
         client_id:
@@ -6501,6 +6656,22 @@ components:
           type: string
           nullable: true
           description: Where it starts a sign-in of its own (see `InitiateLoginUri`); null when it registered none.
+        jwks:
+          allOf:
+            - $ref: '#/components/schemas/ClientJwks'
+          description: The public keys that verify what it signs (see `ClientJwks`); null when it registered none.
+        request_object_signing_alg:
+          allOf:
+            - $ref: '#/components/schemas/RequestObjectSigningAlg'
+          description: The one algorithm its request objects are signed with; null for any its keys suit.
+        require_signed_request_object:
+          type: boolean
+          description: |
+            Whether its authorization requests must come as signed request objects (RFC 9101 §10.5).
+        jwks_uri:
+          type: string
+          nullable: true
+          description: Where it publishes its public keys instead of `jwks` (see `JwksUri`); null when it publishes none.
         logo_version:
           type: string
           nullable: true
@@ -6627,6 +6798,14 @@ components:
           $ref: '#/components/schemas/AccentColor'
         initiate_login_uri:
           $ref: '#/components/schemas/InitiateLoginUri'
+        jwks:
+          $ref: '#/components/schemas/ClientJwks'
+        request_object_signing_alg:
+          $ref: '#/components/schemas/RequestObjectSigningAlg'
+        require_signed_request_object:
+          $ref: '#/components/schemas/RequireSignedRequestObject'
+        jwks_uri:
+          $ref: '#/components/schemas/JwksUri'
       description: |
         `client_type` defaults to `public`; `token_endpoint_auth_method` to `none` for a
         public client and `client_secret_basic` for a confidential one.
@@ -6704,6 +6883,23 @@ components:
           maxLength: 2048
           pattern: '^https://'
           description: Where it starts a sign-in of its own (see `InitiateLoginUri`); null removes it.
+        jwks:
+          allOf:
+            - $ref: '#/components/schemas/ClientJwks'
+          description: Replaces the client's public keys (see `ClientJwks`); null removes them.
+        request_object_signing_alg:
+          allOf:
+            - $ref: '#/components/schemas/RequestObjectSigningAlg'
+          description: The one algorithm its request objects are signed with; null allows any its keys suit.
+        require_signed_request_object:
+          $ref: '#/components/schemas/RequireSignedRequestObject'
+        jwks_uri:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 2048
+          pattern: '^https://'
+          description: Where it publishes its public keys (see `JwksUri`), which removes `jwks`; null removes it.
         claims:
           type: array
           maxItems: 20
