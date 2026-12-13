@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-13
+
+An unknown `kid` refetches the issuer's key set after five seconds rather than a minute, so an application signs people
+in again within seconds of a rotate and revoke in Clavia 0.11. Still generated from Clavia 0.11.0; nothing to change in
+an application.
+
 ### Fixed
 
 - **A key published seconds ago is fetched, not refused for a minute** (#87). A token naming a `kid` the cached keys
@@ -385,7 +391,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.10.0...v0.11.0
