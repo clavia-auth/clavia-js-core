@@ -7,6 +7,25 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-13
+
+Signed authorization requests in the Management client, generated from Clavia 0.12.0 and tested against it and `edge`:
+an application's public keys, and whether it must sign its requests. Nothing to change in an application that doesn't
+build a `Client` by hand.
+
+### Added
+
+- **An application's keys, for signed authorization requests** (#90; Clavia's JAR, RFC 9101). `Client`, `ClientCreate`
+  and `ClientUpdate` carry `jwks` (`ClientJwks`, a set of `ClientJwk`: the public keys that verify what the client
+  signs), `jwks_uri` (where it publishes them instead, never both), `request_object_signing_alg`
+  (`RequestObjectSigningAlg`: ES256, Ed25519, EdDSA or RS256) and `require_signed_request_object`. No operation and no
+  scope changes.
+
+### Changed
+
+- **Generated from Clavia 0.12.0** (`CONTRACT_RELEASE`), rather than 0.11.0. `Client`'s four new members are required
+  in an answer: a `Client` built by hand, in a test say, needs them.
+
 ## [0.13.1] - 2026-12-13
 
 An unknown `kid` refetches the issuer's key set after five seconds rather than a minute, so an application signs people
@@ -391,7 +410,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.11.0...v0.12.0
