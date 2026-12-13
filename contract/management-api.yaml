@@ -133,6 +133,17 @@ tags:
       given while it is next or active, for relying parties that verify with a certificate.
       With any other backend the keys live at the provider and are rotated there; every
       operation here answers 409.
+  - name: encryption-keys
+    x-displayName: Encryption keys
+    description: |
+      The keys clients encrypt request objects to (RFC 9101 §6.1, RSA-OAEP-256), for the `postgres`
+      backend, whose keys this server keeps. They are published in the JWKS (`/oidc/jwks.json`)
+      beside the signing keys, with `use: enc`, and go **next → active → retired** as signing keys
+      do: the next key is published before it takes over, and a retired key leaves the JWKS at once
+      and still decrypts for `CLAVIA_ENCRYPTION_KEY_GRACE_DAYS` (seven by default), for an object a
+      client encrypted to the JWKS it had cached. Their rotation is apart from the signing keys':
+      a reason to rotate one is no reason to rotate the other. Never any private material. With any
+      other backend every operation here answers 409.
   - name: saml-keys
     x-displayName: SAML keys
     description: |
@@ -2408,6 +2419,102 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v1/encryption-keys:
+    get:
+      tags: [encryption-keys]
+      operationId: listEncryptionKeys
+      summary: List encryption keys
+      description: |
+        The encryption keys: the next key, the active key, then every retired one newest first,
+        each with whether it is in the JWKS now and whether it still decrypts.
+      security:
+        - managementToken: [read:signing_keys]
+      responses:
+        '200':
+          description: The keys.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EncryptionKey'
+              examples:
+                EncryptionKeys:
+                  $ref: '#/components/examples/EncryptionKeys'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/encryption-keys/rotate:
+    post:
+      tags: [encryption-keys]
+      operationId: rotateEncryptionKey
+      summary: Rotate the encryption key
+      description: |
+        The next key, which clients have seen published, becomes the key they encrypt to. The key
+        it replaces leaves the JWKS at once and still decrypts for the grace period
+        (`CLAVIA_ENCRYPTION_KEY_GRACE_DAYS`). A new next key is made and published. On a server with
+        no key yet, a fresh one takes over. Recorded as `encryption_key.rotated`.
+      security:
+        - managementToken: [create:signing_keys]
+      responses:
+        '200':
+          description: The key clients encrypt to now, the one it replaced, and the new next key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncryptionKeyRotation'
+              examples:
+                EncryptionKeyRotation:
+                  $ref: '#/components/examples/EncryptionKeyRotation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/encryption-keys/next:
+    post:
+      tags: [encryption-keys]
+      operationId: prepareNextEncryptionKey
+      summary: Prepare a next encryption key
+      description: |
+        A next key for a server that has none: published from now on, so clients may encrypt to it,
+        and promoted by the next rotation. `409` when there is a next key already: a rotation
+        promotes it and makes the one after. Recorded as `encryption_key.created`.
+      security:
+        - managementToken: [create:signing_keys]
+      responses:
+        '201':
+          description: The next key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncryptionKey'
+              examples:
+                NextEncryptionKey:
+                  $ref: '#/components/examples/NextEncryptionKey'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /api/v1/signing-keys:
     get:
       tags: [signing-keys]
@@ -3979,6 +4086,8 @@ components:
               kid: "reports-2026-01"
               use: "sig"
         request_object_signing_alg: "ES256"
+        request_object_encryption_alg: "RSA-OAEP-256"
+        request_object_encryption_enc: "A256GCM"
         require_signed_request_object: false
         jwks_uri: null
         logo_version: "3f1c2a9b8d7e6f50"
@@ -4008,6 +4117,8 @@ components:
         initiate_login_uri: null
         jwks: null
         request_object_signing_alg: null
+        request_object_encryption_alg: null
+        request_object_encryption_enc: null
         require_signed_request_object: false
         jwks_uri: null
         logo_version: null
@@ -4041,6 +4152,8 @@ components:
             initiate_login_uri: null
             jwks: null
             request_object_signing_alg: null
+            request_object_encryption_alg: null
+            request_object_encryption_enc: null
             require_signed_request_object: false
             jwks_uri: null
             logo_version: null
@@ -4070,6 +4183,8 @@ components:
             initiate_login_uri: null
             jwks: null
             request_object_signing_alg: null
+            request_object_encryption_alg: null
+            request_object_encryption_enc: null
             require_signed_request_object: false
             jwks_uri: null
             logo_version: null
@@ -4115,6 +4230,8 @@ components:
         initiate_login_uri: "https://reports.example.com/sign-in"
         jwks: null
         request_object_signing_alg: null
+        request_object_encryption_alg: null
+        request_object_encryption_enc: null
         require_signed_request_object: false
         jwks_uri: null
         logo_version: null
@@ -4142,6 +4259,8 @@ components:
               kid: "reports-2026-01"
               use: "sig"
         request_object_signing_alg: "ES256"
+        request_object_encryption_alg: "RSA-OAEP-256"
+        request_object_encryption_enc: "A256GCM"
     ConnectionNames:
       summary: Email and password, and Google
       value:
@@ -4549,6 +4668,88 @@ components:
       summary: Two people
       value:
         user_ids: ["3f8e2d1c-5b4a-4c9e-8d7f-6a5b4c3d2e1f", "9b2c7e4a-1d3f-4a6b-9c8e-2f1a0b3c4d5e"]
+    EncryptionKeys:
+      summary: The next key, the active key and the one it replaced
+      value:
+        - kid: "Vb7Kq2Xr9mT4wZ1cN8pL3sJ6hF0dG5aE2uY7iO4tR9Q"
+          algorithm: "RSA-OAEP-256"
+          bits: 3072
+          status: "next"
+          published: true
+          decrypts: true
+          created_at: "2026-03-01T00:00:00Z"
+          activated_at: null
+          retired_at: null
+          decrypts_until: null
+        - kid: "Hc3Rw8Yt1nU6xA9eM2qK5vB0gJ4fD7sL3zP8iW1oE6T"
+          algorithm: "RSA-OAEP-256"
+          bits: 3072
+          status: "active"
+          published: true
+          decrypts: true
+          created_at: "2026-01-20T00:00:00Z"
+          activated_at: "2026-03-01T00:00:00Z"
+          retired_at: null
+          decrypts_until: null
+        - kid: "Pm6Tz1Wq4xS9bE2rN7kV3cH8jG5fY0aL4uD1iO6tQ2R"
+          algorithm: "RSA-OAEP-256"
+          bits: 3072
+          status: "retired"
+          published: false
+          decrypts: true
+          created_at: "2026-01-15T10:00:00Z"
+          activated_at: "2026-01-15T10:00:00Z"
+          retired_at: "2026-03-01T00:00:00Z"
+          decrypts_until: "2026-03-08T00:00:00Z"
+    EncryptionKeyRotation:
+      summary: A rotation
+      value:
+        active:
+          kid: "Hc3Rw8Yt1nU6xA9eM2qK5vB0gJ4fD7sL3zP8iW1oE6T"
+          algorithm: "RSA-OAEP-256"
+          bits: 3072
+          status: "active"
+          published: true
+          decrypts: true
+          created_at: "2026-01-20T00:00:00Z"
+          activated_at: "2026-03-01T00:00:00Z"
+          retired_at: null
+          decrypts_until: null
+        retired:
+          kid: "Pm6Tz1Wq4xS9bE2rN7kV3cH8jG5fY0aL4uD1iO6tQ2R"
+          algorithm: "RSA-OAEP-256"
+          bits: 3072
+          status: "retired"
+          published: false
+          decrypts: true
+          created_at: "2026-01-15T10:00:00Z"
+          activated_at: "2026-01-15T10:00:00Z"
+          retired_at: "2026-03-01T00:00:00Z"
+          decrypts_until: "2026-03-08T00:00:00Z"
+        next:
+          kid: "Vb7Kq2Xr9mT4wZ1cN8pL3sJ6hF0dG5aE2uY7iO4tR9Q"
+          algorithm: "RSA-OAEP-256"
+          bits: 3072
+          status: "next"
+          published: true
+          decrypts: true
+          created_at: "2026-03-01T00:00:00Z"
+          activated_at: null
+          retired_at: null
+          decrypts_until: null
+    NextEncryptionKey:
+      summary: A next key
+      value:
+        kid: "Vb7Kq2Xr9mT4wZ1cN8pL3sJ6hF0dG5aE2uY7iO4tR9Q"
+        algorithm: "RSA-OAEP-256"
+        bits: 3072
+        status: "next"
+        published: true
+        decrypts: true
+        created_at: "2026-03-01T00:00:00Z"
+        activated_at: null
+        retired_at: null
+        decrypts_until: null
     SigningKeys:
       summary: The next key, the active key and the one it replaced
       value:
@@ -5098,6 +5299,98 @@ components:
         detail: "The email could not be sent. Try again later."
 
   schemas:
+    EncryptionKey:
+      type: object
+      additionalProperties: false
+      required: [kid, algorithm, bits, status, published, decrypts, created_at, activated_at, retired_at,
+        decrypts_until]
+      properties:
+        kid:
+          type: string
+          description: The RFC 7638 thumbprint of the public key, as the JWKS names it.
+        algorithm:
+          type: string
+          enum: [RSA-OAEP-256]
+          description: The key management algorithm a client encrypts a request object's content key with.
+        bits:
+          type: integer
+          description: The RSA modulus's size.
+        status:
+          type: string
+          enum: [next, active, retired]
+          description: |
+            `next` is published and takes over at the next rotation; `active` is the key clients
+            encrypt to; `retired` is out of the JWKS and decrypts until `decrypts_until`.
+        published:
+          type: boolean
+          description: Whether the key is in the JWKS now.
+        decrypts:
+          type: boolean
+          description: Whether what was encrypted to it is still read now.
+        created_at:
+          type: string
+          format: date-time
+          description: When it was made, and published.
+        activated_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it became the active key; null for the next key.
+        retired_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it left the JWKS; null until it is retired.
+        decrypts_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a retired key stops decrypting; null until it is retired.
+    EncryptionKeyRotation:
+      type: object
+      additionalProperties: false
+      required: [active, retired, next]
+      properties:
+        active:
+          $ref: '#/components/schemas/EncryptionKey'
+        next:
+          $ref: '#/components/schemas/EncryptionKey'
+        retired:
+          type: object
+          nullable: true
+          description: |
+            The key that was active, now retired: out of the JWKS, decrypting until `decrypts_until`.
+            Null when there was none. (Spelled out: `nullable` does not apply beside a reference.)
+          additionalProperties: false
+          required: [kid, algorithm, bits, status, published, decrypts, created_at, activated_at, retired_at,
+            decrypts_until]
+          properties:
+            kid:
+              type: string
+            algorithm:
+              type: string
+              enum: [RSA-OAEP-256]
+            bits:
+              type: integer
+            status:
+              type: string
+              enum: [retired]
+            published:
+              type: boolean
+            decrypts:
+              type: boolean
+            created_at:
+              type: string
+              format: date-time
+            activated_at:
+              type: string
+              format: date-time
+            retired_at:
+              type: string
+              format: date-time
+            decrypts_until:
+              type: string
+              format: date-time
     SigningKey:
       type: object
       additionalProperties: false
@@ -6309,7 +6602,7 @@ components:
         response_types, post_logout_redirect_uris, is_first_party, connections, backchannel_logout_uri,
         backchannel_logout_session_required, require_pkce, mfa_policy, require_pushed_authorization_requests,
         dpop_bound_access_tokens, accent_color, initiate_login_uri, jwks, request_object_signing_alg,
-        require_signed_request_object, jwks_uri, logo_version, registration, created_at,
+        request_object_encryption_alg, request_object_encryption_enc, require_signed_request_object, jwks_uri, logo_version, registration, created_at,
         claims]
       properties:
         client_id:
@@ -6392,6 +6685,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/RequestObjectSigningAlg'
           description: The one algorithm its request objects are signed with; null for any its keys suit.
+        request_object_encryption_alg:
+          $ref: '#/components/schemas/RequestObjectEncryptionAlg'
+        request_object_encryption_enc:
+          $ref: '#/components/schemas/RequestObjectEncryptionEnc'
         require_signed_request_object:
           type: boolean
           description: |
@@ -6519,6 +6816,25 @@ components:
         objects use that algorithm only, and at least one of its keys must suit it (422). Null for any
         algorithm its keys suit.
 
+    RequestObjectEncryptionAlg:
+      type: string
+      nullable: true
+      enum: [RSA-OAEP-256, null]
+      description: |
+        What the client encrypts its request objects' content key with (OpenID Connect Dynamic Client
+        Registration §2), to an encryption key of the JWKS (`use: enc`). When set, an encrypted request object
+        using another algorithm is refused. Null for any this server accepts.
+
+    RequestObjectEncryptionEnc:
+      type: string
+      nullable: true
+      enum: [A256GCM, A128GCM, A256CBC-HS512, A128CBC-HS256, null]
+      description: |
+        What the client encrypts its request objects' content with (OpenID Connect Dynamic Client Registration
+        §2). Set only beside `request_object_encryption_alg` (422 otherwise, at this member); null beside it
+        means `A128CBC-HS256`, the registration's default. When set, an encrypted request object using another
+        content encryption is refused.
+
     JwksUri:
       type: string
       minLength: 1
@@ -6581,7 +6897,7 @@ components:
         response_types, post_logout_redirect_uris, is_first_party, connections, backchannel_logout_uri,
         backchannel_logout_session_required, require_pkce, mfa_policy, require_pushed_authorization_requests,
         dpop_bound_access_tokens, accent_color, initiate_login_uri, jwks, request_object_signing_alg,
-        require_signed_request_object, jwks_uri, logo_version, registration, created_at, claims,
+        request_object_encryption_alg, request_object_encryption_enc, require_signed_request_object, jwks_uri, logo_version, registration, created_at, claims,
         client_secret]
       properties:
         client_id:
@@ -6664,6 +6980,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/RequestObjectSigningAlg'
           description: The one algorithm its request objects are signed with; null for any its keys suit.
+        request_object_encryption_alg:
+          $ref: '#/components/schemas/RequestObjectEncryptionAlg'
+        request_object_encryption_enc:
+          $ref: '#/components/schemas/RequestObjectEncryptionEnc'
         require_signed_request_object:
           type: boolean
           description: |
@@ -6802,6 +7122,10 @@ components:
           $ref: '#/components/schemas/ClientJwks'
         request_object_signing_alg:
           $ref: '#/components/schemas/RequestObjectSigningAlg'
+        request_object_encryption_alg:
+          $ref: '#/components/schemas/RequestObjectEncryptionAlg'
+        request_object_encryption_enc:
+          $ref: '#/components/schemas/RequestObjectEncryptionEnc'
         require_signed_request_object:
           $ref: '#/components/schemas/RequireSignedRequestObject'
         jwks_uri:
@@ -6891,6 +7215,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/RequestObjectSigningAlg'
           description: The one algorithm its request objects are signed with; null allows any its keys suit.
+        request_object_encryption_alg:
+          $ref: '#/components/schemas/RequestObjectEncryptionAlg'
+        request_object_encryption_enc:
+          $ref: '#/components/schemas/RequestObjectEncryptionEnc'
         require_signed_request_object:
           $ref: '#/components/schemas/RequireSignedRequestObject'
         jwks_uri:
