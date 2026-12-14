@@ -7,6 +7,24 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-14
+
+When an account's password was set, in the Management client, generated from Clavia 0.14.0 and tested against it and
+`edge`. Nothing to change in an application that doesn't build a `User` by hand.
+
+### Added
+
+- **When an account's password was set** (#94; clavia-auth/clavia#416). `User` carries `password_changed_at`, a
+  date-time, `null` when the account has no password or when Clavia does not know. No operation or scope changes.
+- **The encryption keys in the audit trail's types** (clavia-auth/clavia#418). `AuditEvent`'s `type` takes
+  `encryption_key.created` and `encryption_key.rotated`, and `AuditTargetType` takes `encryption_key`, which Clavia
+  recorded before its document named them.
+
+### Changed
+
+- **Generated from Clavia 0.14.0** (`CONTRACT_RELEASE`), rather than 0.13.0. `User`'s new member is required in an
+  answer: a `User` built by hand, in a test say, needs it.
+
 ## [0.15.0] - 2026-12-13
 
 Encrypted authorization requests in the Management client, generated from Clavia 0.13.0 and tested against it and
@@ -431,7 +449,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.0...v0.13.1
