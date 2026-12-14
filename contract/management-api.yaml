@@ -3318,7 +3318,7 @@ paths:
         The output is NDJSON, one account per line, in the shape an import takes: `email`,
         `email_verified`, `is_active`, the profile fields that are set, and `user_id`, `connection`,
         `created_at` and `updated_at`, which an import ignores. **Never a password hash**, nor
-        anything of a second factor, a passkey, a linked identity or a session: an account moved by
+        when it was set (`password_changed_at`), nor anything of a second factor, a passkey, a linked identity or a session: an account moved by
         an export chooses its password again where it lands. The job's `summary.total` is the
         accounts written. The export is recorded in the audit trail as `user.exported`, by the
         caller who queued it, and kept, like the job, for seven days.
@@ -3909,6 +3909,7 @@ components:
         email_verified: true
         is_active: true
         has_password: true
+        password_changed_at: "2026-02-03T08:30:00Z"
         mfa_enrolled: true
         passkey_count: 1
         name: "Ada Lovelace"
@@ -3932,6 +3933,7 @@ components:
             email_verified: false
             is_active: true
             has_password: false
+            password_changed_at: null
             mfa_enrolled: false
             passkey_count: 0
             name: "Grace Hopper"
@@ -3949,6 +3951,7 @@ components:
             email_verified: true
             is_active: true
             has_password: true
+            password_changed_at: "2026-02-03T08:30:00Z"
             mfa_enrolled: true
             passkey_count: 1
             name: "Ada Lovelace"
@@ -5660,7 +5663,7 @@ components:
           format: uuid
         type:
           type: string
-          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, client.grant_revoked, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, signing_key.revoked, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled]
+          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, client.grant_revoked, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, signing_key.revoked, encryption_key.created, encryption_key.rotated, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled]
         occurred_at:
           type: string
           format: date-time
@@ -5724,7 +5727,7 @@ components:
 
     AuditTargetType:
       type: string
-      enum: [user, client, resource_server, role, connection, signing_key, saml_key, initial_access_token, provisioning_token, webhook]
+      enum: [user, client, resource_server, role, connection, signing_key, encryption_key, saml_key, initial_access_token, provisioning_token, webhook]
 
     SamlKey:
       description: A SAML service provider key, by its certificate; never its private half.
@@ -6408,8 +6411,8 @@ components:
     User:
       type: object
       additionalProperties: false
-      required: [id, connection, email, email_verified, is_active, has_password, mfa_enrolled, passkey_count,
-        name, given_name, family_name, nickname, picture, locale, created_at, updated_at, app_metadata]
+      required: [id, connection, email, email_verified, is_active, has_password, password_changed_at, mfa_enrolled,
+        passkey_count, name, given_name, family_name, nickname, picture, locale, created_at, updated_at, app_metadata]
       properties:
         id:
           type: string
@@ -6430,6 +6433,16 @@ components:
         has_password:
           type: boolean
           description: Whether the account can be signed into with a password at all.
+        password_changed_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            When the account's password was last set: chosen at sign-up, given through `PATCH
+            /api/v1/users/{user_id}`, reset through an emailed link, or brought by an import's
+            `password_hash` (when the import ran). Hashing the same password again at sign-in does
+            not move it. `null` when the account has no password, and when it is not known: a
+            password set before this server kept the date, unless the audit trail said when.
         mfa_enrolled:
           type: boolean
           description: |
