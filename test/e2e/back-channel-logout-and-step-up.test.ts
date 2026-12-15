@@ -232,10 +232,14 @@ describe.skipIf(redisUrl === "")("sessions ended at Clavia, and step-up, on Clav
         const confirm = claviaForm("/auth/mfa/enroll/confirm");
         await confirm.locator('input[name="code"]').fill(totp(secret));
         await confirm.locator('button[type="submit"]').click();
-        // The recovery codes, shown once: their box is ticked before going on (the browser asks for it).
+        // The recovery codes, shown once. Since Clavia 0.15.0 a box says they are saved, and the browser asks for it
+        // before going on; an older Clavia has none.
         await page.locator("[data-codes] li").first().waitFor();
         const goOn = claviaForm("/auth/mfa/enroll/continue");
-        await goOn.locator('input[type="checkbox"]').check();
+        const saved = goOn.locator('input[type="checkbox"]');
+        if ((await saved.count()) > 0) {
+          await saved.check();
+        }
         await goOn.locator('button[type="submit"]').click();
       } else if (url.pathname.startsWith("/auth/mfa")) {
         const challenge = claviaForm("/auth/mfa");
