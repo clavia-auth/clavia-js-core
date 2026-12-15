@@ -199,6 +199,15 @@ describe.skipIf(redisUrl === "")("sessions ended at Clavia, and step-up, on Clav
    * What Clavia asks of someone it has a session for, until the browser is back at the example: a second factor
    * to set up (an authenticator app, the first time) or to answer.
    */
+  /**
+   * One of Clavia's forms, by where it goes. Clavia's pages are found by what Clavia keeps stable, which its own
+   * scripts and scenarios read too: a form's action, a field's name, its `data-` attributes. Never by their words,
+   * which Clavia rewords and translates: a page reworded broke this run once (clavia-auth/clavia#433).
+   */
+  function claviaForm(action: string) {
+    return page.locator(`form[action="${action}"]`);
+  }
+
   async function takeWhatClaviaAsks(example: Example): Promise<void> {
     let secret = "";
     for (let step = 0; step < 6; step++) {
@@ -210,20 +219,32 @@ describe.skipIf(redisUrl === "")("sessions ended at Clavia, and step-up, on Clav
         return;
       }
       if (url.pathname.startsWith("/auth/consent")) {
-        await page.getByRole("button", { name: /^(allow|accept)$/i }).click();
+        // One form, two buttons: the decision is the value of the one pressed.
+        await claviaForm("/auth/consent").locator('button[name="decision"][value="allow"]').click();
       } else if (url.pathname.startsWith("/auth/mfa/enroll")) {
-        const start = page.getByRole("button", { name: "Set up an authenticator app" });
+        // The factors that can be set up first, where the app's card is the form going to /auth/mfa/enroll.
+        const start = claviaForm("/auth/mfa/enroll").locator('button[type="submit"]');
         if (await start.isVisible()) {
           await start.click();
         }
-        secret = (await page.getByText(/^[A-Z2-7]{16,}$/).innerText()).trim();
-        await page.getByRole("textbox").fill(totp(secret));
-        await page.getByRole("button", { name: "Turn on" }).click();
-        await page.getByRole("heading", { level: 1, name: "Two-factor authentication is on" }).waitFor();
-        await page.getByRole("button", { name: "Continue" }).click();
+        // The key, printed whole as it is copied (`<p class="secret">`), then the code proving the app holds it.
+        secret = (await page.locator("p.secret").innerText()).trim();
+        const confirm = claviaForm("/auth/mfa/enroll/confirm");
+        await confirm.locator('input[name="code"]').fill(totp(secret));
+        await confirm.locator('button[type="submit"]').click();
+        // The recovery codes, shown once. Since Clavia 0.15.0 a box says they are saved, and the browser asks for it
+        // before going on; an older Clavia has none.
+        await page.locator("[data-codes] li").first().waitFor();
+        const goOn = claviaForm("/auth/mfa/enroll/continue");
+        const saved = goOn.locator('input[type="checkbox"]');
+        if ((await saved.count()) > 0) {
+          await saved.check();
+        }
+        await goOn.locator('button[type="submit"]').click();
       } else if (url.pathname.startsWith("/auth/mfa")) {
-        await page.getByRole("textbox", { name: "Code" }).fill(totp(secret));
-        await page.getByRole("button", { name: "Continue" }).click();
+        const challenge = claviaForm("/auth/mfa");
+        await challenge.locator('input[name="code"]').fill(totp(secret));
+        await challenge.locator('button[type="submit"]').click();
       } else {
         throw new Error(`Clavia asked something this test does not know: ${url.pathname}.`);
       }
