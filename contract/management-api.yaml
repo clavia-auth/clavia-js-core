@@ -110,7 +110,8 @@ tags:
       **Answering it.** Any 2xx within ten seconds is a delivery; anything else, a redirect
       included, is retried after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h and 10 h, then abandoned. An
       endpoint every delivery to which has failed for five days is switched off
-      (`webhook.disabled`, `disabled_reason: failing`) until it is switched on again.
+      (`webhook.disabled`, `disabled_reason: failing`, `disabled_at`) until it is switched on again
+      (`webhook.enabled`).
   - name: resource-servers
     x-displayName: APIs
     description: The APIs tokens are issued for, and the permissions each defines.
@@ -3091,7 +3092,11 @@ paths:
       description: |
         Change what is sent; absent fields are left alone. Changing `url` or `events` also needs
         `read:audit_events` (403 without it), and the URL is checked as at creation. Recorded as
-        `webhook.updated`, naming the fields changed.
+        `webhook.updated`, naming the fields changed among `url`, `description` and `events`.
+        Switching it off with `is_enabled` is `webhook.disabled` (`reason: operator`), with
+        `disabled_at` set; switching it on is `webhook.enabled`, with `disabled_reason`,
+        `disabled_at` and `failing_since` cleared. Sending the state it is already in switches
+        nothing and records nothing.
       security:
         - managementToken: [update:webhooks]
       requestBody:
@@ -5086,6 +5091,7 @@ components:
         events: ["user.created", "user.deleted", "user.updated"]
         is_enabled: true
         disabled_reason: null
+        disabled_at: null
         failing_since: null
         previous_secret_until: null
         created_at: "2026-03-04T09:00:00Z"
@@ -5099,6 +5105,7 @@ components:
           events: ["user.created", "user.deleted", "user.updated"]
           is_enabled: true
           disabled_reason: null
+          disabled_at: null
           failing_since: null
           previous_secret_until: null
           created_at: "2026-03-04T09:00:00Z"
@@ -5109,6 +5116,7 @@ components:
           events: ["*"]
           is_enabled: false
           disabled_reason: "operator"
+          disabled_at: "2026-03-05T10:00:00Z"
           failing_since: null
           previous_secret_until: "2026-03-06T10:00:00Z"
           created_at: "2026-03-04T10:00:00Z"
@@ -5122,6 +5130,7 @@ components:
         events: ["user.created", "user.deleted", "user.updated"]
         is_enabled: true
         disabled_reason: null
+        disabled_at: null
         failing_since: null
         previous_secret_until: null
         created_at: "2026-03-04T09:00:00Z"
@@ -5663,7 +5672,7 @@ components:
           format: uuid
         type:
           type: string
-          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, client.grant_revoked, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, signing_key.revoked, encryption_key.created, encryption_key.rotated, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled]
+          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, client.grant_revoked, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, signing_key.revoked, encryption_key.created, encryption_key.rotated, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled, webhook.enabled]
         occurred_at:
           type: string
           format: date-time
@@ -5865,7 +5874,7 @@ components:
     Webhook:
       type: object
       additionalProperties: false
-      required: [id, url, description, events, is_enabled, disabled_reason, failing_since, previous_secret_until, created_at, updated_at]
+      required: [id, url, description, events, is_enabled, disabled_reason, disabled_at, failing_since, previous_secret_until, created_at, updated_at]
       properties:
         id:
           type: string
@@ -5887,6 +5896,14 @@ components:
           description: |
             Why it is off: an `operator` switched it off, or it was `failing` every delivery for five
             days. Null while it is on.
+        disabled_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            When it was switched off, by an operator or after five days of failures. Null while it is
+            on, and when it is not known: switched off before Clavia kept the instant, by an operator
+            or with its audit events since purged.
         failing_since:
           type: string
           format: date-time
@@ -6026,7 +6043,7 @@ components:
       description: An endpoint, with the only copy of its new secret there will ever be.
       type: object
       additionalProperties: false
-      required: [id, url, description, events, is_enabled, disabled_reason, failing_since, previous_secret_until, created_at, updated_at, secret]
+      required: [id, url, description, events, is_enabled, disabled_reason, disabled_at, failing_since, previous_secret_until, created_at, updated_at, secret]
       properties:
         id:
           type: string
@@ -6048,6 +6065,14 @@ components:
           description: |
             Why it is off: an `operator` switched it off, or it was `failing` every delivery for five
             days. Null while it is on.
+        disabled_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            When it was switched off, by an operator or after five days of failures. Null while it is
+            on, and when it is not known: switched off before Clavia kept the instant, by an operator
+            or with its audit events since purged.
         failing_since:
           type: string
           format: date-time

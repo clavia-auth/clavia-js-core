@@ -7,6 +7,18 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **When a webhook was switched off** (clavia-auth/clavia#448). `Webhook` and `WebhookWithSecret` carry `disabled_at`,
+  a date-time, `null` while the webhook is on or when Clavia does not know.
+- **`webhook.enabled`** among `AuditEvent`'s types: an operator switched a webhook on. An operator's switch-off is
+  `webhook.disabled` with `reason: operator`, no longer `webhook.updated`.
+
+### Changed
+
+- **Generated from Clavia 0.15.0** (`CONTRACT_RELEASE`), rather than 0.14.0. The webhooks' new member is required in an
+  answer, so a `Webhook` built by hand needs it; the next release is therefore 0.17.0. No operation or scope changes.
+
 ## [0.16.0] - 2026-12-14
 
 When an account's password was set, in the Management client, generated from Clavia 0.14.0 and tested against it and
