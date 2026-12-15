@@ -7,6 +7,31 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-15
+
+What the dashboard needs to know, in the Management client, generated from Clavia 0.16.0 and tested against it and
+`edge`. Nothing to change in an application that doesn't build a `Role` list item or an operator's decision by hand.
+
+### Added
+
+- **Three reads** (clavia-auth/clavia#431): `initialAccessTokens.getClientRegistration()`, how clients may register
+  themselves and how long unused ones are kept; `signingKeys.previewRevocation(kid)`, how many live access tokens
+  revoking a key would revoke, the exact and the estimated part apart; and `connections.getPasswordScreening()`, whether
+  new passwords are checked against breached ones.
+- **New filters on lists**, in each method's query:
+  - `ids` on users, clients and roles: several at once, by id (clavia-auth/clavia#453);
+  - `amr` on audit events, and `created_since` and `created_until` on users, which count the sign-ins completed by a
+    second factor and the accounts created in a period with `per_page: 1` (clavia-auth/clavia#449);
+  - `resource_server` on roles, and `state` on initial access tokens (clavia-auth/clavia#431).
+- **New members**: `user_count` on a role, `retires_until` on a signing key, and `model_id` in the `context` of an
+  operator's tried decision.
+
+### Changed
+
+- **Generated from Clavia 0.16.0** (`CONTRACT_RELEASE`), rather than 0.15.0. The items of a role list are now
+  `ListedRole`, with `user_count` required, and an operator's tried decision always has a `context`: an answer built by
+  hand needs both, hence a minor version. No operation is removed or renamed, and no scope changes.
+
 ## [0.17.0] - 2026-12-15
 
 When a webhook was switched off, in the Management client, generated from Clavia 0.15.0 and tested against it and
@@ -471,7 +496,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.14.0...v0.15.0
