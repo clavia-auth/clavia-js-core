@@ -7,6 +7,11 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-15
+
+When a webhook was switched off, in the Management client, generated from Clavia 0.15.0 and tested against it and
+`edge`. Nothing to change in an application that doesn't build a `Webhook` by hand.
+
 ### Added
 
 - **When a webhook was switched off** (clavia-auth/clavia#448). `Webhook` and `WebhookWithSecret` carry `disabled_at`,
@@ -17,7 +22,12 @@ the Clavia release it is generated from and tested against.
 ### Changed
 
 - **Generated from Clavia 0.15.0** (`CONTRACT_RELEASE`), rather than 0.14.0. The webhooks' new member is required in an
-  answer, so a `Webhook` built by hand needs it; the next release is therefore 0.17.0. No operation or scope changes.
+  answer, so a `Webhook` built by hand needs it, hence a minor version. No operation or scope changes.
+
+### Fixed
+
+- **The step-up end-to-end test runs against Clavia 0.15.0** (#98): it finds Clavia's sign-in pages by their forms
+  rather than their words, which 0.15.0 changed, and works against 0.14.0 still.
 
 ## [0.16.0] - 2026-12-14
 
@@ -461,7 +471,8 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.13.1...v0.14.0
