@@ -7,6 +7,24 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **A key instead of a secret** (`private_key_jwt`, OpenID Connect Core §9, RFC 7523 §2.2; clavia-auth/clavia#509):
+  `createClavia`'s `clientKey`, a private JWK (EC P-256, OKP Ed25519, or RSA of 2048 bits or more), for a client
+  registered with `private_key_jwt`. Each call to the issuer (the pushed request, the code, a refresh, the refresh
+  token given back) carries an assertion signed with it, naming the issuer as its audience, with a fresh `jti`.
+  `clientSecret` is now optional, and one of the two is required. `clientPublicKeys(...keys)` makes the JWK Set to
+  publish at the client's `jwks_uri`. Clavia takes it from 0.18.
+- **Several issuers from one process** (clavia-auth/clavia#27, slice 12): `createClaviaPerIssuer`, whose
+  `issuerFor(request)` chooses the issuer, the application's origin and the client for each request, every other
+  option shared. A session is served on the issuer it was made with alone, and a back-channel logout ends only its
+  own issuer's sessions. `fakeProvider` takes a `clientKey` and then holds the client to `private_key_jwt`.
+
+### Changed
+
+- **A session is served only for the issuer it was made with**, its ID token's `iss`: one carried to a `createClavia`
+  configured with another issuer is no session there (and is left as it is).
+
 ## [0.19.0] - 2026-12-16
 
 Tenants, in the Management client, generated from Clavia 0.17.1 and tested against it and `edge`. Nothing to change in

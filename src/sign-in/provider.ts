@@ -2,6 +2,7 @@ import { decodeJwt } from "jose";
 import * as oauth from "oauth4webapi";
 
 import { UNKNOWN_KID_REFETCH_MS } from "../key-refetch.js";
+import { signingKey } from "./client-key.js";
 import type { Person, Session, SignInAttempt } from "../session/values.js";
 import { DpopHandles, withNonce } from "./dpop.js";
 import type { Settings } from "./options.js";
@@ -54,6 +55,8 @@ export class Provider {
   #jwksFetched: { readonly uat: number; readonly at: number } | null = null;
   /** The sessions' DPoP handles, with the nonces their servers asked for. */
   readonly #dpop = new DpopHandles();
+  /** The client's key, imported once, for a client registered with `private_key_jwt`. */
+  #clientKey: Promise<{ readonly key: CryptoKey; readonly kid?: string }> | null = null;
 
   constructor(settings: Settings) {
     this.#settings = settings;
@@ -184,7 +187,7 @@ export class Provider {
           const response = await oauth.pushedAuthorizationRequest(
             server,
             this.#client(),
-            this.#authentication(),
+            await this.#authentication(),
             parameters,
             this.#withProof(dpop),
           );
@@ -223,7 +226,7 @@ export class Provider {
         const answer = await oauth.authorizationCodeGrantRequest(
           server,
           client,
-          this.#authentication(),
+          await this.#authentication(),
           parameters,
           this.#settings.redirectUri,
           attempt.codeVerifier,
@@ -280,11 +283,17 @@ export class Provider {
       if (server.revocation_endpoint === undefined) {
         return;
       }
-      const response = await oauth.revocationRequest(server, this.#client(), this.#authentication(), refreshToken, {
-        ...this.#http(),
-        additionalParameters: { token_type_hint: "refresh_token" },
-        signal: AbortSignal.timeout(REVOCATION_TIMEOUT_MS),
-      });
+      const response = await oauth.revocationRequest(
+        server,
+        this.#client(),
+        await this.#authentication(),
+        refreshToken,
+        {
+          ...this.#http(),
+          additionalParameters: { token_type_hint: "refresh_token" },
+          signal: AbortSignal.timeout(REVOCATION_TIMEOUT_MS),
+        },
+      );
       await oauth.processRevocationResponse(response);
     } catch {
       // Best effort: the session is already gone here, and the token dies with its family's lifetime.
@@ -341,7 +350,7 @@ export class Provider {
           const answer = await oauth.refreshTokenGrantRequest(
             server,
             client,
-            this.#authentication(),
+            await this.#authentication(),
             refreshToken,
             this.#withProof(dpop),
           );
@@ -515,10 +524,26 @@ export class Provider {
     };
   }
 
-  #authentication(): oauth.ClientAuth {
-    return this.#settings.clientAuthentication === "client_secret_post"
-      ? oauth.ClientSecretPost(this.#settings.clientSecret)
-      : oauth.ClientSecretBasic(this.#settings.clientSecret);
+  /**
+   * How the client proves itself at each call: its secret, or an assertion signed by its key (`private_key_jwt`,
+   * OpenID Connect Core §9: `iss` and `sub` the client, `aud` the issuer, a fresh `jti`, a minute to live), made anew
+   * for every request, a retry with a DPoP nonce included.
+   */
+  async #authentication(): Promise<oauth.ClientAuth> {
+    const credential = this.#settings.credential;
+    switch (credential.method) {
+      case "client_secret_post":
+        return oauth.ClientSecretPost(credential.secret);
+      case "client_secret_basic":
+        return oauth.ClientSecretBasic(credential.secret);
+      case "private_key_jwt":
+        this.#clientKey ??= signingKey(credential.key).catch((cause: unknown) => {
+          this.#clientKey = null;
+          throw cause;
+        });
+
+        return oauth.PrivateKeyJwt(await this.#clientKey);
+    }
   }
 
   #http() {

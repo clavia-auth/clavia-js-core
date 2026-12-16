@@ -64,13 +64,49 @@ export const stackFetch: typeof fetch = async (input, init) => {
   });
 };
 
-/** The Management API, as the seeded machine client. */
-export function management(): ManagementClient {
+/**
+ * The bootstrap client of a tenant `seed-dev` made (`Created tenant acme at …; bootstrap client …, secret …`), as
+ * `up.sh` keeps it in `tenants.txt`: the client holding every scope of that tenant's Management API; `null` when
+ * there is none (a stack older than tenants).
+ */
+export function tenantClient(slug: string): { clientId: string; clientSecret: string } | null {
+  let tenants: string;
+  try {
+    tenants = readFileSync(`${work}/tenants.txt`, "utf8");
+  } catch {
+    return null;
+  }
+  const lines = tenants.split("\n").filter((line) => line.startsWith(`Created tenant ${slug} at `));
+  const credentials = /; bootstrap client ([A-Za-z0-9._~-]+), secret ([A-Za-z0-9._~-]+) /.exec(lines.at(-1) ?? "");
+
+  return credentials?.[1] === undefined || credentials[2] === undefined
+    ? null
+    : { clientId: credentials[1], clientSecret: credentials[2] };
+}
+
+/** The issuer of a tenant: `auth.{slug}.clavia.test`, or the system tenant's without a slug. */
+export function issuerOf(slug?: string): string {
+  return slug === undefined ? ISSUER : `https://auth.${slug}.${DOMAIN}`;
+}
+
+/**
+ * The Management API, as the seeded machine client; or a tenant's, as its bootstrap client (`null` when the stack
+ * has no such tenant).
+ */
+export function management(): ManagementClient;
+export function management(slug: string): ManagementClient | null;
+export function management(slug?: string): ManagementClient | null {
+  const credentials = slug === undefined ? machineClient() : tenantClient(slug);
+  if (credentials === null) {
+    return null;
+  }
+  const host = `management.${slug === undefined ? "" : `${slug}.`}${DOMAIN}`;
+
   return createManagementClient({
-    issuer: ISSUER,
-    baseUrl: `https://management.${DOMAIN}/api/v1`,
-    audience: `https://management.${DOMAIN}/api/v1/`,
-    ...machineClient(),
+    issuer: issuerOf(slug),
+    baseUrl: `https://${host}/api/v1`,
+    audience: `https://${host}/api/v1/`,
+    ...credentials,
     fetch: stackFetch,
   });
 }

@@ -3,6 +3,7 @@ import { fromBase64Url } from "../encoding.js";
 import type { AttemptStore, ReplayCache, SessionStore } from "../session/ports.js";
 import type { JsonValue, Person } from "../session/values.js";
 import { isLoopback, secureUrl } from "../urls.js";
+import { type ClientKey, clientKey } from "./client-key.js";
 import type { SignInRefused } from "./refused.js";
 import { isLocalPath } from "./return-to.js";
 
@@ -18,9 +19,27 @@ export interface ClaviaOptions {
   /** The issuer, the single source of every endpoint: `https://auth.example.com`. */
   readonly issuer: string | URL;
   readonly clientId: string;
-  readonly clientSecret: string;
-  /** As the client is registered: `client_secret_basic` (the default) or `client_secret_post`. */
-  readonly clientAuthentication?: "client_secret_basic" | "client_secret_post";
+  /** The client's secret, for a client that proves itself with one; leave it out with `clientKey`. */
+  readonly clientSecret?: string;
+  /**
+   * The client's private key, for a client registered with `private_key_jwt` (OpenID Connect Core §9, RFC 7523
+   * §2.2): it proves itself with a short assertion signed by this key at every call to the issuer, and holds no
+   * secret. A private JWK: EC P-256 (ES256), OKP Ed25519 or RSA of 2048 bits or more (RS256), with the `kid` its
+   * public half is published under. Publish the public half at the URL the client is registered with (`jwks_uri`):
+   * {@link clientPublicKeys} makes the set. One key may open the clients of several issuers
+   * ({@link createClaviaPerIssuer}): each assertion names the issuer it is for (`aud`), so it counts there alone.
+   *
+   * @example
+   * ```ts
+   * createClavia({ …, clientId: "clavia-dashboard", clientKey: JSON.parse(process.env.CLAVIA_CLIENT_KEY!) });
+   * ```
+   */
+  readonly clientKey?: JsonWebKey;
+  /**
+   * As the client is registered: `client_secret_basic` (the default with a secret), `client_secret_post`, or
+   * `private_key_jwt` (the default with a key, and the only method a key goes with).
+   */
+  readonly clientAuthentication?: ClientAuthentication;
   /** The application's public origin: `https://reports.example.com`. https, but `http://localhost` in development. */
   readonly appUrl: string | URL;
   /**
@@ -115,6 +134,9 @@ export interface ClaviaOptions {
   readonly clock?: Clock;
 }
 
+/** How the client proves itself to the issuer, as it is registered (`token_endpoint_auth_method`). */
+export type ClientAuthentication = "client_secret_basic" | "client_secret_post" | "private_key_jwt";
+
 /** What `onSignedIn` decides: the session's `data`, nothing (`data` stays `null`), or `false` to refuse. */
 export type SignInDecision = { readonly data: JsonValue } | false | undefined;
 
@@ -122,8 +144,10 @@ export type SignInDecision = { readonly data: JsonValue } | false | undefined;
 export interface Settings {
   readonly issuer: URL;
   readonly clientId: string;
-  readonly clientSecret: string;
-  readonly clientAuthentication: "client_secret_basic" | "client_secret_post";
+  /** The client's credential: its secret, or its key. */
+  readonly credential:
+    | { readonly method: "client_secret_basic" | "client_secret_post"; readonly secret: string }
+    | { readonly method: "private_key_jwt"; readonly key: ClientKey };
   readonly appUrl: URL;
   /** Whether the cookies are `Secure` with the `__Host-` prefix: always, but over `http://localhost`. */
   readonly secureCookies: boolean;
@@ -146,6 +170,12 @@ export interface Settings {
   readonly idTokenSigningAlgorithm: string;
   readonly fetch: typeof fetch;
   readonly clock: Clock;
+  /**
+   * What the session index's `sid` and `sub` are kept under: the value itself for one issuer, or the issuer and the
+   * value when one application signs in to several issuers with the same stores ({@link createClaviaPerIssuer}), so
+   * a back-channel logout from one issuer never names a session of another's.
+   */
+  readonly indexed: (value: string) => string;
 }
 
 /** The algorithms an ID token or a logout token may be signed with: key pairs only, never `none` or `HS*`. */
@@ -163,21 +193,20 @@ export const TOKEN_SIGNING_ALGORITHMS: readonly string[] = [
   "Ed25519",
 ];
 
-/** Checks every option at start: a mistake is a `TypeError` or a `RangeError` now, not a failed sign-in later. */
-export function settings(options: ClaviaOptions): Settings {
+/**
+ * Checks every option at start: a mistake is a `TypeError` or a `RangeError` now, not a failed sign-in later.
+ * `perIssuer` keys the session index by the issuer too (see {@link Settings.indexed}).
+ */
+export function settings(options: ClaviaOptions, perIssuer = false): Settings {
   const issuer = secureUrl(options.issuer, "issuer");
   const appUrl = secureUrl(options.appUrl, "appUrl");
   if (appUrl.pathname !== "/" || appUrl.search !== "") {
     throw new TypeError(`appUrl is the application's origin, with no path or query: ${appUrl.href} is not.`);
   }
-  for (const [name, value] of [
-    ["clientId", options.clientId],
-    ["clientSecret", options.clientSecret],
-  ] as const) {
-    if (typeof value !== "string" || value === "") {
-      throw new TypeError(`${name} is required.`);
-    }
+  if (typeof options.clientId !== "string" || options.clientId === "") {
+    throw new TypeError("clientId is required.");
   }
+  const credential = credentialOf(options);
   if (options.audience !== undefined && (typeof options.audience !== "string" || options.audience === "")) {
     throw new TypeError("audience, when given, is the API's identifier.");
   }
@@ -231,8 +260,7 @@ export function settings(options: ClaviaOptions): Settings {
   return {
     issuer,
     clientId: options.clientId,
-    clientSecret: options.clientSecret,
-    clientAuthentication: options.clientAuthentication ?? "client_secret_basic",
+    credential,
     appUrl,
     secureCookies: appUrl.protocol === "https:" || !isLoopback(appUrl),
     sessionKeys,
@@ -253,7 +281,37 @@ export function settings(options: ClaviaOptions): Settings {
     idTokenSigningAlgorithm: idTokenSigningAlgorithm(options.idTokenSigningAlgorithm),
     fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
     clock: options.clock ?? systemClock,
+    indexed: perIssuer ? (value) => `${issuer.href} ${value}` : (value) => value,
   };
+}
+
+/** The client's credential: a secret with a secret method, a key with `private_key_jwt`, never both. */
+function credentialOf(options: ClaviaOptions): Settings["credential"] {
+  const { clientSecret, clientKey: key, clientAuthentication } = options;
+  if (key !== undefined && clientSecret !== undefined) {
+    throw new TypeError("clientSecret or clientKey: a client proves itself with one credential, not both.");
+  }
+  // Typed as a string: a caller in plain JavaScript may pass anything.
+  const method: string = clientAuthentication ?? (key === undefined ? "client_secret_basic" : "private_key_jwt");
+  if (method === "private_key_jwt") {
+    if (key === undefined) {
+      throw new TypeError("clientKey is required with private_key_jwt: the private JWK the client signs with.");
+    }
+
+    return { method, key: clientKey(key) };
+  }
+  if (method !== "client_secret_basic" && method !== "client_secret_post") {
+    throw new TypeError("clientAuthentication is client_secret_basic, client_secret_post or private_key_jwt.");
+  }
+  if (typeof clientSecret !== "string" || clientSecret === "") {
+    throw new TypeError(
+      key === undefined
+        ? "clientSecret is required, or clientKey for a client registered with private_key_jwt."
+        : `clientKey goes with private_key_jwt, not ${method}.`,
+    );
+  }
+
+  return { method, secret: clientSecret };
 }
 
 function idTokenSigningAlgorithm(value: unknown): string {

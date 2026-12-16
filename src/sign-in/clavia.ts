@@ -204,7 +204,13 @@ export interface Clavia {
  */
 export function createClavia(options: ClaviaOptions): Clavia {
   refuseInBrowser("createClavia");
-  const config = settings(options);
+
+  return makeClavia(options, false);
+}
+
+/** {@link createClavia}, its session index keyed by the issuer too when `perIssuer` (`createClaviaPerIssuer`). */
+export function makeClavia(options: ClaviaOptions, perIssuer: boolean): Clavia {
+  const config = settings(options, perIssuer);
   const provider = new Provider(config);
   const cookies = cookieNames(config.secureCookies);
   let keys: Promise<SessionKeys> | null = null;
@@ -309,8 +315,8 @@ export function createClavia(options: ClaviaOptions): Clavia {
       const handle = newHandle();
       const key = await handleDigest(handle);
       await config.sessions.create(key, await sealSession(await sessionKeys(), key, session), config.idleLifetime, {
-        sid: session.sid,
-        sub: session.person.sub,
+        sid: session.sid === null ? null : config.indexed(session.sid),
+        sub: config.indexed(session.person.sub),
       });
       // A step-up, or a second sign-in: the new session replaces the one this browser had (§5.5).
       const previous = readCookie(request, cookies.session);

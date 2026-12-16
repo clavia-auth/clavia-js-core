@@ -30,9 +30,9 @@ export async function backChannelLogout(request: Request, config: Settings, toke
     return invalid();
   }
   if (target.sid !== null) {
-    await config.sessions.destroyBySid(target.sid);
+    await config.sessions.destroyBySid(config.indexed(target.sid));
   } else if (target.sub !== null) {
-    await config.sessions.destroyBySubject(target.sub);
+    await config.sessions.destroyBySubject(config.indexed(target.sub));
   }
 
   return new Response(null, { status: 200, headers: NO_STORE });

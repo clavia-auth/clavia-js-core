@@ -38,7 +38,14 @@ export {
   type MemoryStoreOptions,
 } from "./session/memory.js";
 export { type Clavia, createClavia, SIGN_IN_ATTEMPT_LIFETIME } from "./sign-in/clavia.js";
-export type { ClaviaOptions, SignInDecision } from "./sign-in/options.js";
+export { type ClientKeyAlgorithm, clientPublicKeys } from "./sign-in/client-key.js";
+export type { ClaviaOptions, ClientAuthentication, SignInDecision } from "./sign-in/options.js";
+export {
+  type ClaviaPerIssuer,
+  type ClaviaPerIssuerOptions,
+  createClaviaPerIssuer,
+  type IssuerChoice,
+} from "./sign-in/per-issuer.js";
 export type { CurrentSession } from "./sign-in/session.js";
 export { isSignInRefused, SignInRefused, type SignInRefusal } from "./sign-in/refused.js";
 export { isStepUpRequired, StepUpRequired, stepUpRequired } from "./sign-in/step-up.js";

@@ -1,6 +1,8 @@
 // Using a session (clavia's docs/design/sdks.md §5.2): reading it, ending it when its time is up, and refreshing
 // its access token under the session's lock (§2 *Refresh*, §7 *A refresh token is presented at most once*).
 
+import { decodeJwt } from "jose";
+
 import type { HandleDigest } from "../session/ports.js";
 import { handleDigest, isHandle } from "../session/handle.js";
 import { openSession, sealSession, type SessionKeys } from "../session/sealing.js";
@@ -171,11 +173,16 @@ export class Sessions {
     return touched === null ? null : { key, session: touched };
   }
 
-  /** The session under `key`, opened, or `null`: one past its end or idle too long is ended here. */
+  /**
+   * The session under `key`, opened, or `null`: one past its end or idle too long is ended here. A session made
+   * with another issuer is none here, and is left as it is: one application signing in to several issuers with the
+   * same stores ({@link createClaviaPerIssuer}) serves each session on its own issuer's host alone, so a handle
+   * carried to another host means nothing there.
+   */
   async #open(key: HandleDigest): Promise<Session | null> {
     const sealed = await this.#config.sessions.read(key);
     const session = sealed === null ? null : await openSession(await this.#keys(), key, sealed);
-    if (session === null) {
+    if (session === null || !this.#issuedHere(session)) {
       return null;
     }
     const now = this.#config.clock.now();
@@ -186,6 +193,17 @@ export class Sessions {
     }
 
     return session;
+  }
+
+  /** Whether the session's ID token names this issuer, compared as discovery's `issuer` is (as URLs). */
+  #issuedHere(session: Session): boolean {
+    try {
+      const { iss } = decodeJwt(session.tokens.idToken);
+
+      return typeof iss === "string" && URL.canParse(iss) && new URL(iss).href === this.#config.issuer.href;
+    } catch {
+      return false;
+    }
   }
 
   /** Tells the application, which logs it; what its hook throws is not the caller's problem. */

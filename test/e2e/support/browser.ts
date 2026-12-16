@@ -10,21 +10,28 @@ import { createHash, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
+import { connect as tlsConnect, type DetailedPeerCertificate } from "node:tls";
 
 import { type Browser, chromium } from "playwright";
 
-import { address, certificatePath, DOMAIN, httpsPort } from "./stack.js";
+import { address, caPath, certificatePath, DOMAIN, httpsPort } from "./stack.js";
 
 export interface StackBrowser {
   readonly browser: Browser;
   close(): Promise<void>;
 }
 
-export async function launchBrowser(): Promise<StackBrowser> {
+/**
+ * Chromium, through the stack proxy. `names` are stack names served with a certificate of their own (a tenant's,
+ * which Caddy issues on demand from the stack's tenants' CA): the browser trusts the keys of the chain each presents
+ * too.
+ */
+export async function launchBrowser(names: readonly string[] = []): Promise<StackBrowser> {
   const proxy = await stackProxy();
   const proxyPort = (proxy.address() as AddressInfo).port;
+  const trusted = [certificateKeyHash(), ...(await Promise.all(names.map(chainKeyHashes))).flat()];
   const browser = await chromium.launch({
-    args: [`--ignore-certificate-errors-spki-list=${certificateKeyHash()}`],
+    args: [`--ignore-certificate-errors-spki-list=${trusted.join(",")}`],
     // Playwright proxies loopback too unless told: the application under test is reached directly.
     proxy: { server: `http://127.0.0.1:${String(proxyPort)}`, bypass: "localhost,127.0.0.1" },
   });
@@ -46,6 +53,33 @@ export async function launchBrowser(): Promise<StackBrowser> {
 function certificateKeyHash(): string {
   const certificate = new X509Certificate(readFileSync(certificatePath));
   const spki = certificate.publicKey.export({ type: "spki", format: "der" });
+
+  return createHash("sha256").update(spki).digest("base64");
+}
+
+/** The SPKI hashes of the chain the stack presents for `name`, verified against the stack's CA first. */
+function chainKeyHashes(name: string): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const socket = tlsConnect(
+      { host: address, port: Number(httpsPort), servername: name, ca: readFileSync(caPath, "utf8") },
+      () => {
+        const hashes: string[] = [];
+        // Leaf to root: the root's issuer is itself, and a chain cut short ends on an empty object.
+        let certificate: Partial<DetailedPeerCertificate> = socket.getPeerCertificate(true);
+        while (certificate.raw !== undefined && !hashes.includes(spkiHash(certificate.raw))) {
+          hashes.push(spkiHash(certificate.raw));
+          certificate = certificate.issuerCertificate ?? {};
+        }
+        socket.end();
+        resolve(hashes);
+      },
+    );
+    socket.once("error", reject);
+  });
+}
+
+function spkiHash(der: Buffer): string {
+  const spki = new X509Certificate(der).publicKey.export({ type: "spki", format: "der" });
 
   return createHash("sha256").update(spki).digest("base64");
 }

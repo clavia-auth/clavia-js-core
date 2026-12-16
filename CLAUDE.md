@@ -28,6 +28,7 @@ and DPoP follow in their own slices.
 
 - **Discovery**: everything configured from the issuer's metadata (OpenID Connect Discovery, RFC 8414).
 - **Sign-in for a backend**: the authorization code flow with PKCE, pushed authorization requests (RFC 9126), the ID token checked.
+- **Client authentication**: a secret (`client_secret_basic`, `client_secret_post`) or a key (`private_key_jwt`, OpenID Connect Core §9); and several issuers from one process, the issuer chosen per request (`createClaviaPerIssuer`).
 - **Sessions and refresh**: refresh tokens rotate with no grace period on Clavia, so refreshes are serialised; the session store and the lock are interfaces an application or an adapter provides.
 - **Token checks for an API**: JWT access tokens (RFC 9068), introspection (RFC 7662), DPoP (RFC 9449).
 - **Back-channel logout** (OpenID Connect Back-Channel Logout 1.0) and step-up (RFC 9470).
@@ -56,7 +57,12 @@ and DPoP follow in their own slices.
   `accessToken()` refreshing under the lock, `idToken()` refreshing nothing; an ID token a refresh returns is held
   to OIDC Core §12.2 in `provider.ts`, and one that fails ends the session and calls `onRefreshRefused`), cookies,
   return paths, and `SignInRefused`. Every
-  failure of a sign-in is a `SignInRefused`, and the issuer's `error_description` is never kept.
+  failure of a sign-in is a `SignInRefused`, and the issuer's `error_description` is never kept. `client-key.ts`
+  checks a client's private key (`private_key_jwt`), imports it once for oauth4webapi's `PrivateKeyJwt`, and publishes
+  its public half (`clientPublicKeys`). `per-issuer.ts` is `createClaviaPerIssuer`: a `createClavia` per issuer, made
+  on the first request for it and kept (at most a thousand), on shared stores; its session index keys `sid` and `sub`
+  by the issuer (`Settings.indexed`), and every session is served only for the issuer its ID token names
+  (`session.ts`).
 - `src/api/` is `@clavia-auth/core/api`: access token checks for an API (`verifier.ts`: credentials from the
   `Authorization` header only, a JWT verified locally or any token introspected, then the DPoP binding, then the
   route's scopes and level), the issuer's discovery and keys (`issuer.ts`: a key used only with its own algorithm),
