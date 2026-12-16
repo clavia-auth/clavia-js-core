@@ -167,9 +167,16 @@ async function toRequest(incoming: IncomingMessage): Promise<Request> {
 
   // The request target's path and query alone, on that origin: an absolute target (`GET http://elsewhere/`) never
   // moves the request, nor the addresses built from it, to another origin.
+  // Set on a copy of the origin, never parsed again as a reference: a path such as `//elsewhere/` stays a path.
   const target = new URL(incoming.url ?? "/", "http://target.invalid");
+  const url = new URL(origin);
+  url.pathname = target.pathname;
+  url.search = target.search;
+  if (url.origin !== origin.origin) {
+    throw new Error("A request target moved the origin.");
+  }
 
-  return new Request(new URL(`${target.pathname}${target.search}`, origin), {
+  return new Request(url, {
     method,
     headers,
     body: method === "GET" || method === "HEAD" ? null : Buffer.concat(chunks),
