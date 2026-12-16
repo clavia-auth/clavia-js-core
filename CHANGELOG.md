@@ -7,6 +7,19 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **Tenants** (clavia-auth/clavia#488), on the system tenant's management host only: `tenants.list()`, `get(id)`,
+  `create(body)`, whose answer carries the bootstrap client's secret once and how the administrator's invitation went,
+  `update(id, body)` to rename one, and `delete(id, { confirm: "delete" })`. Four scopes come with them:
+  `read:tenants`, `create:tenants`, `update:tenants` and `delete:tenants`.
+- **Audit events** `tenant.created`, `tenant.updated` and `tenant.deleted`, against a target of type `tenant`.
+
+### Changed
+
+- **Generated from Clavia 0.17.1** (`CONTRACT_RELEASE`), rather than 0.16.0. Additions only: no operation, member or
+  scope is removed or renamed. An exhaustive `switch` on an audit event's type or target type meets the new values.
+
 ## [0.18.0] - 2026-12-15
 
 What the dashboard needs to know, in the Management client, generated from Clavia 0.16.0 and tested against it and
