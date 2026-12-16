@@ -267,6 +267,23 @@ async function signIn(clavia, finished) {
 /** The core fetches the issuer's keys again on an unknown `kid`, at most once a minute. */
 const KEYS_REFETCH_WAIT_MS = 61_000;
 
+/** How long the discovery module may take to be marked finished once the relying party has read discovery. */
+const DISCOVERY_SETTLE_MS = 2_000;
+
+/** Whether the module is finished, asked every tenth of a second until it is or `ms` have passed. */
+async function finishedWithin(finished, ms) {
+  const until = Date.now() + ms;
+  for (;;) {
+    if (await finished()) {
+      return true;
+    }
+    if (Date.now() > until) {
+      return false;
+    }
+    await pause(100);
+  }
+}
+
 /**
  * What the module expects of a relying party: a sign-in; for a key rotation, a second sign-in once the issuer has
  * rotated its key; for the logout plan, an RP-initiated sign-out, after which the suite posts its logout token.
@@ -275,7 +292,11 @@ async function drive(module, logout, finished) {
   const clavia = relyingParty();
   current = clavia;
 
-  const session = await signIn(clavia, finished);
+  // The discovery module ends on the relying party's read of the configuration, and the suite marks it finished a
+  // moment after answering it: asked once at once, it may still say running, and the authorization request that
+  // follows is then logged against a finished module (#64). Ask until it says so, for a while.
+  const ended = /discovery-openid-config/.test(module) ? () => finishedWithin(finished, DISCOVERY_SETTLE_MS) : finished;
+  const session = await signIn(clavia, ended);
   if (session === undefined) {
     return;
   }
