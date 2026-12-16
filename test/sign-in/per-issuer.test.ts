@@ -225,6 +225,25 @@ describe("createClaviaPerIssuer", () => {
     expect(clavia.hasSessionCookie(elsewhere("/"))).toBe(true);
   });
 
+  it("asks each issuer for the API it names, or the one every issuer shares", async () => {
+    const audiences = (clavia: Awaited<ReturnType<typeof setUp>>) =>
+      clavia.provider("acme").authorizations.map((parameters) => parameters.get("audience"));
+    const per = await setUp({
+      audience: "https://shared.example.test/",
+      issuerFor: (request) => {
+        const choice = issuerFor(request);
+
+        return choice === null ? null : { ...choice, audience: `${String(choice.appUrl)}/api/v1/` };
+      },
+    });
+    await per.signIn("acme");
+    expect(audiences(per)).toEqual([`${appOf("acme")}/api/v1/`]);
+
+    const shared = await setUp({ audience: "https://shared.example.test/" });
+    await shared.signIn("acme");
+    expect(audiences(shared)).toEqual(["https://shared.example.test/"]);
+  });
+
   it("takes the client an issuer names, and needs one", async () => {
     const { clavia } = await setUp({
       clientId: undefined,

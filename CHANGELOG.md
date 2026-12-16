@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **An API per issuer**: `createClaviaPerIssuer`'s `issuerFor` may name the `audience` for each issuer, when the API
+  the session's token is for differs from one to another (a tenant's own Management API, for Clavia's dashboard);
+  `audience` stays the one every issuer shares otherwise.
+
 ## [0.20.0] - 2026-12-16
 
 Sign-in by key, and several issuers from one process: what Clavia's dashboard needs to serve every tenant on its own
