@@ -20,6 +20,11 @@ export interface IssuerChoice {
   readonly appUrl: string | URL;
   /** The client registered with this issuer, when it is not the same everywhere. */
   readonly clientId?: string;
+  /**
+   * The API the session's access token is for, at this issuer (its identifier), when it is not the same everywhere: a
+   * tenant's own Management API, at `https://management.{tenant}.example.com/api/v1/`.
+   */
+  readonly audience?: string;
 }
 
 /** Everything {@link createClaviaPerIssuer} is configured with: `createClavia`'s options, but the issuer is chosen. */
@@ -87,10 +92,14 @@ export function createClaviaPerIssuer(options: ClaviaPerIssuerOptions): ClaviaPe
     if (clientId === undefined) {
       throw new TypeError("clientId is required: as an option, or for each issuer from issuerFor.");
     }
-    const key = JSON.stringify([issuer, appUrl, clientId]);
+    const audience = choice.audience ?? shared.audience;
+    const key = JSON.stringify([issuer, appUrl, clientId, audience ?? null]);
     let clavia = made.get(key);
     if (clavia === undefined) {
-      clavia = makeClavia({ ...shared, issuer, appUrl, clientId }, true);
+      clavia = makeClavia(
+        { ...shared, issuer, appUrl, clientId, ...(audience === undefined ? {} : { audience }) },
+        true,
+      );
       if (made.size >= MOST_ISSUERS) {
         const oldest = made.keys().next();
         if (oldest.done !== true) {
