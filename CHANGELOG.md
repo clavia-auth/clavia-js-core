@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-16
+
+Sign-in by key, and several issuers from one process: what Clavia's dashboard needs to serve every tenant on its own
+host. The Management client is unchanged, generated from Clavia 0.17.1; tested against 0.17.1 and `edge`, where
+`private_key_jwt` is (Clavia 0.18).
+
 ### Added
 
 - **A key instead of a secret** (`private_key_jwt`, OpenID Connect Core §9, RFC 7523 §2.2; clavia-auth/clavia#509):
