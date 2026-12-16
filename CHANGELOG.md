@@ -7,6 +7,11 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-16
+
+An API per issuer, for Clavia's dashboard: each tenant's sessions ask for that tenant's Management API. Additive; the
+Management client is unchanged, generated from Clavia 0.17.1.
+
 ### Added
 
 - **An API per issuer**: `createClaviaPerIssuer`'s `issuerFor` may name the `audience` for each issuer, when the API
