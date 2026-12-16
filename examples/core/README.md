@@ -43,6 +43,8 @@ logout URI, and set `CLAVIA_EXAMPLE_BACKCHANNEL_PORT` with a certificate for tha
 | `CLAVIA_ISSUER`                                     | The issuer: every endpoint comes from its discovery document                        |
 | `CLAVIA_CLIENT_ID`                                  | The client's id                                                                     |
 | `CLAVIA_CLIENT_SECRET`                              | The client's secret                                                                 |
+| `CLAVIA_CLIENT_KEY`                                 | Instead of the secret: the client's private JWK, as JSON, for `private_key_jwt`     |
+| `CLAVIA_ISSUERS`                                    | Several issuers: `origin issuer client_id`, comma-separated, one per origin served  |
 | `CLAVIA_APP_URL`                                    | The application's origin; plain http only on `localhost`                            |
 | `CLAVIA_SESSION_KEY`                                | 32 bytes, base64url; a comma-separated list rotates them (the first seals)          |
 | `REDIS_URL`                                         | Where sessions and sign-in attempts are kept, shared by every process               |

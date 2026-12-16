@@ -7,7 +7,13 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 
-import { createClavia, isStepUpRequired } from "@clavia-auth/core";
+import {
+  type Clavia,
+  createClavia,
+  createClaviaPerIssuer,
+  isStepUpRequired,
+  type IssuerChoice,
+} from "@clavia-auth/core";
 import { redisAttemptStore, redisReplayCache, redisSessionStore } from "@clavia-auth/core/redis";
 import { Redis } from "ioredis";
 
@@ -27,7 +33,19 @@ const optional = (name: string): string | undefined => {
   return value === undefined || value === "" ? undefined : value;
 };
 
-const appUrl = new URL(env("CLAVIA_APP_URL"));
+/**
+ * Several issuers, one per origin the application is served on (`CLAVIA_ISSUERS`: `origin issuer client_id`, comma
+ * separated): a multi-tenant application, each tenant on its own host. Otherwise one issuer, `CLAVIA_ISSUER`.
+ */
+const issuers: readonly (IssuerChoice & { readonly appUrl: URL })[] = (optional("CLAVIA_ISSUERS") ?? "")
+  .split(",")
+  .filter((entry) => entry.trim() !== "")
+  .map((entry) => {
+    const [origin = "", issuer = "", clientId = ""] = entry.trim().split(/\s+/);
+
+    return { appUrl: new URL(origin), issuer, clientId };
+  });
+const appUrl = issuers[0]?.appUrl ?? new URL(env("CLAVIA_APP_URL"));
 const redis = new Redis(env("REDIS_URL"));
 const stackFetch = await issuerFetch();
 const audience = optional("CLAVIA_AUDIENCE");
@@ -35,11 +53,18 @@ const scopes = optional("CLAVIA_SCOPES")?.split(" ");
 /** An API the /api page calls with the session's access token, if any: `CLAVIA_EXAMPLE_API`. */
 const api = optional("CLAVIA_EXAMPLE_API");
 
-const clavia = createClavia({
-  issuer: env("CLAVIA_ISSUER"),
-  clientId: env("CLAVIA_CLIENT_ID"),
-  clientSecret: env("CLAVIA_CLIENT_SECRET"),
-  appUrl,
+/**
+ * The client's credential: its private key (`CLAVIA_CLIENT_KEY`, a private JWK as JSON) for a client registered with
+ * `private_key_jwt`, or its secret.
+ */
+const clientKey = optional("CLAVIA_CLIENT_KEY");
+const credential =
+  clientKey === undefined
+    ? { clientSecret: env("CLAVIA_CLIENT_SECRET") }
+    : { clientKey: JSON.parse(clientKey) as JsonWebKey };
+
+const shared = {
+  ...credential,
   sessionKey: env("CLAVIA_SESSION_KEY").split(","),
   ...(audience === undefined ? {} : { audience }),
   ...(scopes === undefined ? {} : { scopes }),
@@ -49,8 +74,17 @@ const clavia = createClavia({
   replayCache: redisReplayCache(redis),
   // DPoP (RFC 9449), for a client registered with dpop_bound_access_tokens: CLAVIA_DPOP=1.
   dpop: optional("CLAVIA_DPOP") === "1",
-  fetch: stackFetch,
-});
+  ...(stackFetch === undefined ? {} : { fetch: stackFetch }),
+};
+
+const clavia: Clavia =
+  issuers.length === 0
+    ? createClavia({ ...shared, issuer: env("CLAVIA_ISSUER"), clientId: env("CLAVIA_CLIENT_ID"), appUrl })
+    : createClaviaPerIssuer({
+        ...shared,
+        // The origin the request came on: one of those configured, or none (404).
+        issuerFor: (request) => issuers.find((choice) => choice.appUrl.origin === new URL(request.url).origin) ?? null,
+      });
 
 /** The application's own pages; everything under /auth/ is Clavia's. */
 async function route(request: Request): Promise<Response> {
@@ -88,13 +122,13 @@ async function route(request: Request): Promise<Response> {
     try {
       const answer = await clavia.fetch(request, api);
       if (answer === null) {
-        return Response.redirect(new URL("/auth/sign-in?return_to=/api", appUrl), 303);
+        return Response.redirect(new URL("/auth/sign-in?return_to=/api", request.url), 303);
       }
 
       return page(`<p id="api">The API answered ${String(answer.status)}.</p>`);
     } catch (error) {
       if (isStepUpRequired(error)) {
-        return Response.redirect(new URL(error.signInPath("/api"), appUrl), 303);
+        return Response.redirect(new URL(error.signInPath("/api"), request.url), 303);
       }
       throw error;
     }
@@ -127,7 +161,22 @@ async function toRequest(incoming: IncomingMessage): Promise<Request> {
   }
   const method = incoming.method ?? "GET";
 
-  return new Request(new URL(incoming.url ?? "/", appUrl), {
+  // The origin the request came on, when it is one the application is served on; the first one otherwise.
+  const host = incoming.headers.host;
+  const origin = issuers.find((choice) => choice.appUrl.host === host)?.appUrl ?? appUrl;
+
+  // The request target's path and query alone, on that origin: an absolute target (`GET http://elsewhere/`) never
+  // moves the request, nor the addresses built from it, to another origin.
+  // Set on a copy of the origin, never parsed again as a reference: a path such as `//elsewhere/` stays a path.
+  const target = new URL(incoming.url ?? "/", "http://target.invalid");
+  const url = new URL(origin);
+  url.pathname = target.pathname;
+  url.search = target.search;
+  if (url.origin !== origin.origin) {
+    throw new Error("A request target moved the origin.");
+  }
+
+  return new Request(url, {
     method,
     headers,
     body: method === "GET" || method === "HEAD" ? null : Buffer.concat(chunks),

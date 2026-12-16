@@ -4,6 +4,8 @@
 // logout tokens of a back-channel logout. It can be told to answer wrongly, so every check the core makes is tested
 // against an attack. Web standards only.
 
+import { decodeProtectedHeader, importJWK, jwtVerify } from "jose";
+
 import { type Clock, systemClock } from "../clock.js";
 import { toBase64Url, utf8 } from "../encoding.js";
 import { checkProof } from "./dpop.js";
@@ -14,6 +16,13 @@ export interface FakeProviderOptions {
   readonly issuer?: string;
   readonly clientId?: string;
   readonly clientSecret?: string;
+  /**
+   * The public key of a client registered with `private_key_jwt` (OpenID Connect Core §9), as a public JWK: every
+   * call that authenticates the client must then carry an assertion signed by its private half, as Clavia checks one
+   * (`iss` and `sub` the client, `aud` the issuer as one string, not expired, its `jti` once), and a secret is
+   * refused. `undefined` by default: the client proves itself with its secret.
+   */
+  readonly clientKey?: JsonWebKey;
   /** Whether discovery names a pushed authorization request endpoint (RFC 9126); `true` by default. */
   readonly par?: boolean;
   /** Whether the authorization response carries `iss` (RFC 9207), and discovery says so; `true` by default. */
@@ -271,7 +280,50 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
   const oauthError = (error: string, status = 400) =>
     json({ error, error_description: `The fake provider: ${error}.` }, status);
 
-  const authenticated = (request: FakeProviderRequest): boolean => {
+  const assertions = new Set<string>();
+  const clientKey = options.clientKey;
+  /** A client assertion (`private_key_jwt`), checked as Clavia checks one; anything else of a client's credentials refused. */
+  const assertionHolds = async (request: FakeProviderRequest, publicKey: JsonWebKey): Promise<boolean> => {
+    const assertion = request.form.get("client_assertion");
+    if (
+      request.headers.has("Authorization") ||
+      request.form.has("client_secret") ||
+      request.form.get("client_assertion_type") !== "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" ||
+      assertion === null ||
+      request.form.getAll("client_assertion").length !== 1
+    ) {
+      return false;
+    }
+    try {
+      const { alg } = decodeProtectedHeader(assertion);
+      const { payload } = await jwtVerify(assertion, await importJWK(publicKey, alg), {
+        currentDate: new Date(clock.now()),
+        clockTolerance: 5,
+      });
+      const named = request.form.get("client_id");
+      if (
+        payload.iss !== clientId ||
+        payload.sub !== clientId ||
+        payload.aud !== issuer ||
+        typeof payload.exp !== "number" ||
+        typeof payload.jti !== "string" ||
+        (named !== null && named !== clientId) ||
+        assertions.has(payload.jti)
+      ) {
+        return false;
+      }
+      assertions.add(payload.jti);
+
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const authenticated = async (request: FakeProviderRequest): Promise<boolean> => {
+    if (clientKey !== undefined) {
+      return assertionHolds(request, clientKey);
+    }
     const basic = request.headers.get("Authorization");
     if (basic?.startsWith("Basic ") === true) {
       const decoded = atob(basic.slice(6));
@@ -415,7 +467,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         if (!par) {
           return oauthError("invalid_request", 404);
         }
-        if (!authenticated(request)) {
+        if (!(await authenticated(request))) {
           return oauthError("invalid_client", 401);
         }
         const proof = await dpopProof(request, "token");
@@ -425,6 +477,8 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         const requestUri = `urn:ietf:params:oauth:request_uri:${random()}`;
         const parameters = new URLSearchParams(request.form);
         parameters.delete("client_secret");
+        parameters.delete("client_assertion");
+        parameters.delete("client_assertion_type");
         // A pushed request with a proof binds the code to its key (RFC 9449 §10.1).
         if (proof.jkt !== null) {
           parameters.set("dpop_jkt", proof.jkt);
@@ -434,7 +488,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         return json({ request_uri: requestUri, expires_in: 60 }, 201);
       }
       case "POST /oauth2/token": {
-        if (!authenticated(request)) {
+        if (!(await authenticated(request))) {
           return oauthError("invalid_client", 401);
         }
         if (next.token !== undefined) {
@@ -487,7 +541,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
         return json(await tokens(grant.parameters, null, proof.jkt));
       }
       case "POST /oauth2/revoke": {
-        if (!authenticated(request)) {
+        if (!(await authenticated(request))) {
           return oauthError("invalid_client", 401);
         }
         const failure = next.revocation;
@@ -506,7 +560,7 @@ export async function fakeProvider(options: FakeProviderOptions = {}): Promise<F
       }
       case "POST /oauth2/introspect": {
         // RFC 7662 §2.1: only a client with a secret may ask.
-        if (!authenticated(request)) {
+        if (!(await authenticated(request))) {
           return oauthError("invalid_client", 401);
         }
         introspections += 1;

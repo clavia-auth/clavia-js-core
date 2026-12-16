@@ -61,6 +61,28 @@ const answer = await clavia.fetch(request, "https://reports.example.com/api"); /
   }
   ```
 
+## A key instead of a secret, and several issuers
+
+- **`private_key_jwt`** (OpenID Connect Core §9, RFC 7523 §2.2). For a client registered with `private_key_jwt` and its public key (`jwks`, or `jwks_uri`), give `clientKey` instead of `clientSecret`: a private JWK (EC P-256, OKP Ed25519, or RSA of 2048 bits or more) with the `kid` its public half is published under. Every call to the issuer then carries a short assertion signed with it (`aud` the issuer, a fresh `jti`), and no secret exists. `clientPublicKeys(key)` gives the JWK Set to serve at the client's `jwks_uri`, with nothing private in it.
+- **Several issuers** from one process. `createClaviaPerIssuer({ issuerFor, ... })` takes `createClavia`'s options but the issuer: `issuerFor(request)` names the issuer a request is for, the application's origin there and, if it differs, the client (or `null`: `404`, no session). A multi-tenant application, served on each tenant's own host, gives the tenant's issuer. Stores, session keys and the client key are shared, and nothing crosses issuers: a session is served on the issuer it was made with alone, a back-channel logout ends only its issuer's sessions, and each assertion names the issuer it is for.
+
+  ```ts
+  const clavia = createClaviaPerIssuer({
+    clientId: "clavia-dashboard",
+    clientKey: JSON.parse(process.env.CLAVIA_CLIENT_KEY!),
+    sessionKey: process.env.CLAVIA_SESSION_KEY!,
+    sessions,
+    attempts,
+    replayCache,
+    issuerFor: (request) => {
+      const host = new URL(request.url).hostname; // management.{tenant}.example.com
+      return /^management\.([a-z0-9-]+\.)?example\.com$/.test(host)
+        ? { issuer: `https://${host.replace(/^management\./, "auth.")}`, appUrl: `https://${host}` }
+        : null;
+    },
+  });
+  ```
+
 ## DPoP
 
 With `dpop: true`, for a client registered with `dpop_bound_access_tokens`, every session gets a key of its own, made at sign-in and sealed with it: token requests, userinfo and `clavia.fetch()` carry a proof made with it (RFC 9449), so a stolen access token is of no use without the key. A nonce the server asks for is handled.

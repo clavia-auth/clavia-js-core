@@ -15,6 +15,11 @@ and against `edge` (`.github/workflows/e2e.yml`).
 - `sign-in.test.ts`: the example application of `examples/core`, run as its own processes, driven by Chromium
   through Clavia's own pages. It signs in, refreshes an access token past its lifetime, makes one refresh for
   twenty calls at once across two processes (and the session survives), and signs out at Clavia.
+- `tenants.test.ts`: the same example with `createClaviaPerIssuer`, served on two origins (`localhost` and
+  `127.0.0.1`), one for the stack's system tenant and one for its tenant `acme`, its client in each registered with
+  `private_key_jwt` and the same key (`CLAVIA_CLIENT_KEY`). It signs the same address in to each tenant on that
+  tenant's own pages, and checks a session handle means nothing on the other origin. Skipped on a Clavia before 0.18,
+  or a stack without `acme`.
 - `dpop.test.ts`: the same example with `CLAVIA_DPOP=1`, for a client registered with `dpop_bound_access_tokens`
   (Clavia refuses its token requests without a proof). It signs in, calls userinfo through `clavia.fetch()` with
   the bound token, refreshes with a proof by the same key, and checks Clavia refuses the token as `Bearer`.
