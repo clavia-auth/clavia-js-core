@@ -152,6 +152,50 @@ describe("createClaviaPerIssuer", () => {
     expect(await clavia.session(page("", root))).not.toBeNull();
   });
 
+  it("signs out on another issuer's host without ending the session, or sending it anything of it", async () => {
+    const { clavia, provider, signIn, page } = await setUp();
+    const acme = await signIn("acme");
+    const calls = () => provider("").requests.length + provider("acme").requests.length;
+    const before = calls();
+
+    const signedOut = await clavia.handle(
+      new Request(`${appOf("")}/auth/sign-out`, { method: "POST", headers: { Cookie: acme, Origin: appOf("") } }),
+    );
+
+    expect(signedOut.status).toBe(303);
+    expect(signedOut.headers.get("Location")).toBe(`${appOf("")}/`);
+    expect(calls()).toBe(before);
+    expect(provider("").revoked).toEqual([]);
+    expect(provider("acme").revoked).toEqual([]);
+    expect(await clavia.session(page("acme", acme))).not.toBeNull();
+  });
+
+  it("leaves another issuer's session as it is when a sign-in replaces the browser's", async () => {
+    const { clavia, provider, page } = await setUp();
+    const acme = await (async () => {
+      const started = await clavia.handle(new Request(`${appOf("acme")}/auth/sign-in`));
+      const attempt = (started.headers.getSetCookie()[0] ?? "").split(";")[0] ?? "";
+      const callback = await provider("acme").authorize(started.headers.get("Location") ?? "");
+      const done = await clavia.handle(new Request(callback, { headers: { Cookie: attempt } }));
+
+      return (
+        done.headers
+          .getSetCookie()
+          .find((value) => value.startsWith("__Host-clavia_session="))
+          ?.split(";")[0] ?? ""
+      );
+    })();
+
+    // A sign-in on the root's host, from a browser carrying acme's handle as its session cookie.
+    const started = await clavia.handle(new Request(`${appOf("")}/auth/sign-in`));
+    const attempt = (started.headers.getSetCookie()[0] ?? "").split(";")[0] ?? "";
+    const callback = await provider("").authorize(started.headers.get("Location") ?? "");
+    const done = await clavia.handle(new Request(callback, { headers: { Cookie: `${attempt}; ${acme}` } }));
+
+    expect(done.status).toBe(303);
+    expect(await clavia.session(page("acme", acme))).not.toBeNull();
+  });
+
   it("refuses a logout token posted to another issuer's host", async () => {
     const { clavia, provider, signIn, page } = await setUp();
     const root = await signIn("");

@@ -42,6 +42,21 @@ interface Found {
   readonly session: Session;
 }
 
+/**
+ * Whether `session` was made with `issuer`: its ID token's `iss`, compared as discovery's `issuer` is (as URLs).
+ * Whatever reads, ends or uses a session asks first, so a handle carried to another issuer's host (one application
+ * signing in to several, on shared stores) is none there: never read, ended, nor its tokens sent to that issuer.
+ */
+export function issuedBy(session: Session, issuer: URL): boolean {
+  try {
+    const { iss } = decodeJwt(session.tokens.idToken);
+
+    return typeof iss === "string" && URL.canParse(iss) && new URL(iss).href === issuer.href;
+  } catch {
+    return false;
+  }
+}
+
 /** The sessions of one `createClavia`. */
 export class Sessions {
   readonly #config: Settings;
@@ -182,7 +197,7 @@ export class Sessions {
   async #open(key: HandleDigest): Promise<Session | null> {
     const sealed = await this.#config.sessions.read(key);
     const session = sealed === null ? null : await openSession(await this.#keys(), key, sealed);
-    if (session === null || !this.#issuedHere(session)) {
+    if (session === null || !issuedBy(session, this.#config.issuer)) {
       return null;
     }
     const now = this.#config.clock.now();
@@ -193,17 +208,6 @@ export class Sessions {
     }
 
     return session;
-  }
-
-  /** Whether the session's ID token names this issuer, compared as discovery's `issuer` is (as URLs). */
-  #issuedHere(session: Session): boolean {
-    try {
-      const { iss } = decodeJwt(session.tokens.idToken);
-
-      return typeof iss === "string" && URL.canParse(iss) && new URL(iss).href === this.#config.issuer.href;
-    } catch {
-      return false;
-    }
   }
 
   /** Tells the application, which logs it; what its hook throws is not the caller's problem. */

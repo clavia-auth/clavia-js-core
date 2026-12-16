@@ -1,7 +1,7 @@
 import * as oauth from "oauth4webapi";
 
 import { handleDigest, isHandle, newHandle } from "../session/handle.js";
-import { openAttempt, sealAttempt, sealSession, SessionKeys } from "../session/sealing.js";
+import { openAttempt, openSession, sealAttempt, sealSession, SessionKeys } from "../session/sealing.js";
 import type { JsonValue, Session, SignInAttempt } from "../session/values.js";
 import { refuseInBrowser } from "../urls.js";
 import { cookieNames, equalInConstantTime, readCookie, setCookie } from "./cookies.js";
@@ -12,7 +12,7 @@ import { type ClaviaOptions, settings } from "./options.js";
 import { Provider } from "./provider.js";
 import { SignInRefused } from "./refused.js";
 import { isLocalPath } from "./return-to.js";
-import { type CurrentSession, Sessions } from "./session.js";
+import { type CurrentSession, issuedBy, Sessions } from "./session.js";
 import { signOut } from "./sign-out.js";
 import { stepUpRequired } from "./step-up.js";
 
@@ -318,10 +318,16 @@ export function makeClavia(options: ClaviaOptions, perIssuer: boolean): Clavia {
         sid: session.sid === null ? null : config.indexed(session.sid),
         sub: config.indexed(session.person.sub),
       });
-      // A step-up, or a second sign-in: the new session replaces the one this browser had (§5.5).
+      // A step-up, or a second sign-in: the new session replaces the one this browser had (§5.5), when it was made
+      // with this issuer; another issuer's is no session here, and is left as it is.
       const previous = readCookie(request, cookies.session);
       if (isHandle(previous)) {
-        await config.sessions.destroy(await handleDigest(previous));
+        const previousKey = await handleDigest(previous);
+        const sealed = await config.sessions.read(previousKey);
+        const replaced = sealed === null ? null : await openSession(await sessionKeys(), previousKey, sealed);
+        if (replaced !== null && issuedBy(replaced, config.issuer)) {
+          await config.sessions.destroy(previousKey);
+        }
       }
 
       return redirect(new URL(attempt.returnTo, config.appUrl), [

@@ -9,6 +9,7 @@ import { openSession, type SessionKeys } from "../session/sealing.js";
 import { type CookieNames, readCookie, setCookie } from "./cookies.js";
 import type { Settings } from "./options.js";
 import type { Provider } from "./provider.js";
+import { issuedBy } from "./session.js";
 
 export interface SignOutContext {
   readonly config: Settings;
@@ -23,6 +24,9 @@ export interface SignOutContext {
  * then its refresh token is revoked, best effort, and the browser goes to the issuer's end-session endpoint, or
  * to `signedOutPath` when there was no session or the issuer has no such endpoint. The session cookie is cleared
  * on every sign-out.
+ *
+ * A session made with another issuer (a handle carried to another host of an application signing in to several) is
+ * no session here: it is left as it is, and none of its tokens is sent to this issuer.
  */
 export async function signOut(request: Request, context: SignOutContext): Promise<Response> {
   const { config, provider, cookies } = context;
@@ -40,9 +44,16 @@ export async function signOut(request: Request, context: SignOutContext): Promis
     return redirect(config.signedOutUrl, clear);
   }
   const key = await handleDigest(handle);
-  // Ended first: whatever happens next, the session is gone here.
-  const sealed = await config.sessions.destroy(key);
-  const session = sealed === null ? null : await openSession(await context.sessionKeys(), key, sealed);
+  const keys = await context.sessionKeys();
+  const open = async (sealed: string | null) => (sealed === null ? null : openSession(keys, key, sealed));
+  // Another issuer's session is none here: left as it is, and nothing of it sent to this issuer.
+  const found = await open(await config.sessions.read(key));
+  if (found === null || !issuedBy(found, config.issuer)) {
+    return redirect(config.signedOutUrl, clear);
+  }
+  // Ended first: whatever happens next, the session is gone here. Its tokens are taken from what was ended, which a
+  // refresh in between may have rotated.
+  const session = await open(await config.sessions.destroy(key));
   if (session === null) {
     return redirect(config.signedOutUrl, clear);
   }

@@ -165,7 +165,11 @@ async function toRequest(incoming: IncomingMessage): Promise<Request> {
   const host = incoming.headers.host;
   const origin = issuers.find((choice) => choice.appUrl.host === host)?.appUrl ?? appUrl;
 
-  return new Request(new URL(incoming.url ?? "/", origin), {
+  // The request target's path and query alone, on that origin: an absolute target (`GET http://elsewhere/`) never
+  // moves the request, nor the addresses built from it, to another origin.
+  const target = new URL(incoming.url ?? "/", "http://target.invalid");
+
+  return new Request(new URL(`${target.pathname}${target.search}`, origin), {
     method,
     headers,
     body: method === "GET" || method === "HEAD" ? null : Buffer.concat(chunks),

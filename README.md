@@ -71,7 +71,9 @@ const answer = await clavia.fetch(request, "https://reports.example.com/api"); /
     clientId: "clavia-dashboard",
     clientKey: JSON.parse(process.env.CLAVIA_CLIENT_KEY!),
     sessionKey: process.env.CLAVIA_SESSION_KEY!,
-    sessions, attempts, replayCache,
+    sessions,
+    attempts,
+    replayCache,
     issuerFor: (request) => {
       const host = new URL(request.url).hostname; // management.{tenant}.example.com
       return /^management\.([a-z0-9-]+\.)?example\.com$/.test(host)
