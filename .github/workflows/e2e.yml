@@ -63,7 +63,8 @@ jobs:
         uses: ./.github/actions/documentation-only
 
       # Only what the stack needs of clavia, at the release under test (main for edge): its scripts, the
-      # production Caddyfile and scheduler, the image's build files (compose reads them; the image is run as it is).
+      # production Caddyfile and scheduler, the image's build files (compose reads them; the image is run as it is),
+      # and PostgreSQL's script making the application's role (Clavia 0.17 on).
       - name: Clavia's end-to-end stack
         if: steps.changes.outputs.code == 'true'
         uses: actions/checkout@v7
@@ -75,6 +76,7 @@ jobs:
             test/e2e
             deploy
             docker/php
+            docker/postgres
 
       # A certificate for *.clavia.test from a CA made on this runner and trusted nowhere else.
       - name: Install mkcert
