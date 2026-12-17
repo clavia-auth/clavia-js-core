@@ -7,6 +7,8 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-17
+
 The Management client is generated from Clavia 0.21.0 (was 0.17.1), for Clavia's dashboard: organizations, branding,
 custom domains and a tenant's keys at the provider. One breaking change, below.
 
