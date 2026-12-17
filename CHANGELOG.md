@@ -7,6 +7,26 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+The Management client is generated from Clavia 0.21.0 (was 0.17.1), for Clavia's dashboard: organizations, branding,
+custom domains and a tenant's keys at the provider. One breaking change, below.
+
+### Added
+
+- **Organizations** (Clavia 0.19): `organizations` (list, create, get, update, delete; `listMembers`, `addMembers`,
+  `removeMember`; `listMemberRoles`, `assignMemberRoles`, `unassignMemberRole`), and `users.listOrganizations`.
+- **Branding** (Clavia 0.20): `branding` (`get`, `update`, `getLogo`, `setLogo`, `removeLogo`, `getCustomCss`,
+  `setCustomCss`, `removeCustomCss`, and an organization's: `getOrganization`, `updateOrganization`,
+  `getOrganizationLogo`, `setOrganizationLogo`, `removeOrganizationLogo`).
+- **Custom domains** (Clavia 0.21): `customDomains` (list, create, get, delete, verify).
+- **A tenant's keys at the provider** (Clavia 0.21): `tenants.getKeys`, `tenants.setKeys`.
+- The scopes of these operations in `MANAGEMENT_SCOPES`, and every schema and field Clavia added from 0.18 to 0.21
+  (`private_key_jwt` among a client's authentication methods, a client's `organization_usage`…).
+
+### Changed
+
+- **Breaking**: `users.listPermissions(userId, query, options)` takes the query (`organization`) before the options,
+  as every list does.
+
 ## [0.20.1] - 2026-12-16
 
 An API per issuer, for Clavia's dashboard: each tenant's sessions ask for that tenant's Management API. Additive; the

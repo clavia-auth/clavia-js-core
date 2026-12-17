@@ -52,7 +52,7 @@
     "node": ">=22.12"
   },
   "clavia": {
-    "release": "0.17.1"
+    "release": "0.21.0"
   },
   "publishConfig": {
     "access": "public",

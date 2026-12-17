@@ -82,8 +82,7 @@ describe.skipIf(!runnable)("one process signing in to two tenants, by key", () =
       const client = await tenant.api.clients.create({
         name: `Core per issuer ${randomBytes(4).toString("hex")}`,
         client_type: "confidential",
-        // Clavia 0.18's method: the Management API document this package is generated from (0.17.1) predates it.
-        token_endpoint_auth_method: "private_key_jwt" as "client_secret_basic",
+        token_endpoint_auth_method: "private_key_jwt",
         jwks: published,
         redirect_uris: [`${tenant.origin}/auth/callback`],
         post_logout_redirect_uris: [`${tenant.origin}/`],
