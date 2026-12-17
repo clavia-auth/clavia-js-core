@@ -571,7 +571,10 @@ of Clavia 0.6.1, and tested against Clavia 0.6.1 and `edge`. Node.js 22.12 or la
 - A path parameter that is empty or a dot-segment (`.`, `..`) is refused before anything is sent, so it
   cannot reach another resource than the one the method names.
 
-[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/clavia-auth/clavia-js-core/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.20.1...v0.21.0
+[0.20.1]: https://github.com/clavia-auth/clavia-js-core/compare/v0.20.0...v0.20.1
+[0.20.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/clavia-auth/clavia-js-core/compare/v0.16.0...v0.17.0
