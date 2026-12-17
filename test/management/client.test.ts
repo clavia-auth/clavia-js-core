@@ -424,6 +424,25 @@ describe("a refusal", () => {
     });
   });
 
+  it("keeps the line of a violation in a text read line by line, a tenant's stylesheet", async () => {
+    const { clavia, client } = setUp();
+    clavia.on("PUT", "/api/v1/branding/css", () =>
+      problem(422, "Unprocessable Content", "The request is refused.", {
+        errors: [
+          { pointer: "/css", line: 2, detail: "This at-rule is not allowed." },
+          { pointer: "/css", line: "2", detail: "A line that is no number is left out." },
+        ],
+      }),
+    );
+
+    const error = await refusal(client.branding.setCustomCss({ css: "a { color: red; }\n@import url(x);" }));
+
+    expect(error.errors).toEqual([
+      { pointer: "/css", line: 2, detail: "This at-rule is not allowed." },
+      { pointer: "/css", detail: "A line that is no number is left out." },
+    ]);
+  });
+
   it("names its status alone when the answer is no problem document", async () => {
     const { clavia, client } = setUp();
     clavia.on("GET", "/api/v1/users/usr_1", () => new Response("<html>bad gateway</html>", { status: 502 }));
