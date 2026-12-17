@@ -53,6 +53,9 @@ info:
     - [Registering clients](guides/registering-clients.html): letting others register their applications.
     - [Fine-grained authorization](guides/fine-grained-authorization.html): asking an API's decisions, and keeping its relationships.
     - [Tenants](guides/tenants.html): running several identity providers on one instance.
+    - [Organizations](guides/organizations.html): the companies an application serves, and who belongs to them.
+    - [Branding](guides/branding.html): the look of the tenant's sign-in pages.
+    - [Custom domains](guides/custom-domains.html): the tenant's sign-in pages on a domain of its own.
 
 servers:
   - url: /
@@ -66,6 +69,27 @@ tags:
     description: |
       Named sets of permissions, across APIs, that users are given. On an API that enforces
       roles, a person's token carries only what their roles grant there.
+  - name: organizations
+    x-displayName: Organizations
+    description: |
+      The companies an application serves, inside the tenant: people of the tenant, of any
+      connection, belong to them as members, and a person may belong to several. A tenant
+      needs none. See the guide, *Organizations*.
+  - name: branding
+    x-displayName: Branding
+    description: |
+      The look of the tenant's sign-in pages: a display name, an accent colour, a page background per
+      colour scheme and a logo. Each falls back on its own to this server's look, and an application's
+      own look (its `accent_color` and logo) wins over the tenant's on the pages of its requests. See
+      the guide, *Branding*.
+  - name: custom-domains
+    x-displayName: Custom domains
+    description: |
+      Hosts of the tenant's own, where its sign-in pages and endpoints are served
+      (`login.acme.example`) beside `auth.{slug}.{domain}`, which keeps serving. A domain serves once a DNS `TXT` record
+      proves the tenant controls it, and stops when the record stays missing for seven days. Each
+      host is an issuer of its own: what is issued on a domain names it as its issuer. See the guide,
+      *Custom domains*.
   - name: clients
     x-displayName: Clients
     description: Applications registered to obtain tokens.
@@ -734,6 +758,37 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v1/users/{user_id}/organizations:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [users]
+      operationId: listUserOrganizations
+      summary: List a user's organizations
+      description: The organizations a user belongs to, by name.
+      security:
+        - managementToken: [read:organizations]
+      responses:
+        '200':
+          description: The user's organizations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Organization'
+              examples:
+                Organizations:
+                  $ref: '#/components/examples/Organizations'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /api/v1/users/{user_id}/roles:
     parameters:
       - $ref: '#/components/parameters/UserId'
@@ -822,8 +877,20 @@ paths:
 
         Several roles can grant the same permission; all of them are listed, because
         taking one away does not necessarily take the permission.
+
+        With `organization`, what they hold within that organization: their roles everywhere
+        in the tenant, and those given to them there. A user who is no member holds their
+        tenant-wide roles alone; an organization that does not exist is `404`.
       security:
         - managementToken: [read:users]
+      parameters:
+        - name: organization
+          in: query
+          description: Within this organization, by its id.
+          schema:
+            type: string
+            pattern: '^org_[A-Za-z0-9]{16}$'
+          example: org_K4q8Zt2Lm6Xp9Wd3
       responses:
         '200':
           description: The permissions, by API identifier, then value.
@@ -1991,9 +2058,10 @@ paths:
 
         The model is OpenFGA's JSON form (schema 1.1), as OpenFGA's own tools convert the modelling
         language to. It declares `type user`, the people Clavia knows. The types `user`, `client`,
-        `role` and `group` are Clavia's. `user` and `client` have no relation of their own. `role`
-        and `group`, when declared, are exactly `define member: [user]`. Clavia alone writes their
-        relationships. A model the engine refuses is a 422 at `/model`, with the engine's error code
+        `role`, `group` and `organization` are Clavia's. `user` and `client` have no relation of their
+        own. `role`, `group` and `organization`, when declared, are exactly `define member: [user]`.
+        Clavia alone writes their relationships: an organization's members in the store of every API
+        whose model declares the type. A model the engine refuses is a 422 at `/model`, with the engine's error code
         and nothing else.
 
         Each client speaking for the API is a first-party machine client (`client_credentials`), at
@@ -2134,8 +2202,8 @@ paths:
       description: |
         The relationships written on one of the API's own objects, a page at a time, as the decision
         engine keeps them: what the API's clients read at `GET /access/v1/relationships`, read by an
-        operator. Clavia's own types (`user`, `client`, `role`, `group`) are not read here: who holds a
-        role is the roles' to tell. An object of one of them, or of a type the model does not declare,
+        operator. Clavia's own types (`user`, `client`, `role`, `group`, `organization`) are not read
+        here: who holds a role is the roles' to tell, who belongs to an organization its members'. An object of one of them, or of a type the model does not declare,
         is a 422 at `object`.
 
         The store is read whether authorization is on or off. 404 when the API has no store, 409 while
@@ -2448,7 +2516,9 @@ paths:
       tags: [roles]
       operationId: listRoleUsers
       summary: List a role's users
-      description: The users holding a role, most recently given first.
+      description: |
+        The users holding a role, most recently given first, as the users' list shows them. Also
+        needs `read:users` (403 without it): the holders are accounts.
       security:
         - managementToken: [read:roles]
       parameters:
@@ -2525,6 +2595,980 @@ paths:
       responses:
         '204':
           description: The user does not hold the role.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/branding:
+    get:
+      tags: [branding]
+      operationId: getBranding
+      summary: Get the branding
+      description: |
+        The tenant's look on its sign-in pages. A value it never set, or cleared, is null: the pages show
+        this server's own there.
+      security:
+        - managementToken: [read:branding]
+      responses:
+        '200':
+          description: The tenant's look.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branding'
+              examples:
+                Branding:
+                  $ref: '#/components/examples/Branding'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    patch:
+      tags: [branding]
+      operationId: updateBranding
+      summary: Update the branding
+      description: |
+        Change the tenant's display name, accent colour or page backgrounds: a member left out is kept, a
+        null one is cleared, and the pages show this server's own there. The accent colour's text and
+        link colours are worked out as an application's are; a page background is refused (`422`, at
+        its member) unless the pages' text keeps a contrast of 4.5:1 on it in its colour scheme. The
+        pages load the colours from a stylesheet of the sign-in origin
+        (`https://auth.{domain}/auth/branding/tenant.css`), never inline. Recorded in the audit trail as
+        `branding.updated`, naming the fields that changed; changing nothing records nothing.
+      security:
+        - managementToken: [update:branding]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrandingUpdate'
+            examples:
+              BrandingUpdate:
+                $ref: '#/components/examples/BrandingUpdate'
+      responses:
+        '200':
+          description: The tenant's look, as updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branding'
+              examples:
+                Branding:
+                  $ref: '#/components/examples/Branding'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /api/v1/branding/logo:
+    get:
+      tags: [branding]
+      operationId: getBrandingLogo
+      summary: Download the logo
+      description: |
+        The image the tenant's sign-in pages show in place of this server's logo, as it was recognised:
+        PNG, JPEG or WebP. `404` when the tenant set none.
+      security:
+        - managementToken: [read:branding]
+      responses:
+        '200':
+          description: The image.
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+              examples:
+                ClientLogo:
+                  $ref: '#/components/examples/ClientLogo'
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [branding]
+      operationId: setBrandingLogo
+      summary: Set the logo
+      description: |
+        The tenant's logo on its sign-in pages, in place of this server's; an application's own logo
+        still wins on the pages of its requests. The body is the image itself, held to an application
+        logo's rules by its content, whatever the `Content-Type` says: a PNG, JPEG or WebP image, 16 to
+        1024 pixels a side, at most 256 KiB; anything else, SVG included, is refused with `422`. The
+        pages load it from the sign-in origin (`https://auth.{domain}/auth/branding/tenant-logo`).
+        Recorded in the audit trail as `branding.updated`, naming the field `logo`, never the image.
+      security:
+        - managementToken: [update:branding]
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+            examples:
+              ClientLogo:
+                $ref: '#/components/examples/ClientLogo'
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: Set. The branding's `logo_version` names the new image.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    delete:
+      tags: [branding]
+      operationId: removeBrandingLogo
+      summary: Remove the logo
+      description: The tenant's sign-in pages show this server's logo again. `404` when it has none.
+      security:
+        - managementToken: [update:branding]
+      responses:
+        '204':
+          description: Removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/branding/css:
+    get:
+      tags: [branding]
+      operationId: getCustomCss
+      summary: Get the stylesheet
+      description: |
+        The tenant's own stylesheet, as its pages are served it: written out again from its parse, never
+        as it was sent. `404` when it has none.
+      security:
+        - managementToken: [read:branding]
+      responses:
+        '200':
+          description: The stylesheet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomCss'
+              examples:
+                CustomCss:
+                  $ref: '#/components/examples/CustomCss'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [branding]
+      operationId: setCustomCss
+      summary: Set the stylesheet
+      description: |
+        A stylesheet of the tenant's own, linked by every page of the tenant after the branding's, in its
+        own cascade layer, so it styles over this server's rules. It is held to an allowlist, then kept as
+        it is written out again from its parse, never as it was sent:
+
+        - at most 32 KiB, no backslash anywhere (no escape), and no control character but a tab (a CRLF
+          is taken as a line ending);
+        - no at-rule but `@media`, `@supports` and `@keyframes`;
+        - no function but `var`, `calc`, `min`, `max`, `clamp`, `rgb`, `rgba`, `hsl`, `hsla`, `color-mix`,
+          `linear-gradient` and `radial-gradient`: nothing written can load anything (`url()`, `image-set()`,
+          `@import`, `@font-face` are refused);
+        - no `!important`; an at-rule's condition or name holds no quote, brace, semicolon or comment; a
+          value's plain words are names or `calc()`'s operators, no unicode range (`U+`); a string or a
+          selector holds no brace, semicolon, `@` or comment.
+
+        Anything else is `422`, every refusal at `/css` with its `line`, naming what was refused and never
+        the text around it. A page where a person decides (a consent, a device's approval) or that carries
+        a notice (an application nobody checked, a device's warning) is served without it. The classes and custom properties it may rely on are listed in the guide,
+        *Branding*. Recorded in the audit trail as `branding.updated`, naming `css`.
+      security:
+        - managementToken: [update:branding]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomCssUpdate'
+            examples:
+              CustomCssUpdate:
+                $ref: '#/components/examples/CustomCssUpdate'
+      responses:
+        '200':
+          description: The stylesheet, as it is kept and served.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomCss'
+              examples:
+                CustomCss:
+                  $ref: '#/components/examples/CustomCss'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    delete:
+      tags: [branding]
+      operationId: removeCustomCss
+      summary: Remove the stylesheet
+      description: The tenant's pages go without a stylesheet of its own. `404` when it has none.
+      security:
+        - managementToken: [update:branding]
+      responses:
+        '204':
+          description: Removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/custom-domains:
+    get:
+      tags: [custom-domains]
+      operationId: listCustomDomains
+      summary: List the custom domains
+      description: The tenant's custom domains, whatever their status, by name.
+      security:
+        - managementToken: [read:custom_domains]
+      responses:
+        '200':
+          description: The tenant's custom domains.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CustomDomain'
+              examples:
+                CustomDomains:
+                  $ref: '#/components/examples/CustomDomains'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [custom-domains]
+      operationId: createCustomDomain
+      summary: Add a custom domain
+      description: |
+        Add a domain the tenant's sign-in pages are to be served on. It is `pending`, and serves
+        nothing, until its `TXT` record is found (`verifyCustomDomain`): the answer names the record
+        to publish (`verification`) and the host the domain's `CNAME` is to point at (`cname_target`).
+
+        `409` when custom domains are off on this server, when the tenant has a domain of that name,
+        when another tenant's domain of that name serves, or when the tenant holds twenty already.
+        A name that is no host name, or this server's own domain or a host under it, is `422` at
+        `/domain`. Adding a name holds nothing: another tenant may add it too, and the first to prove
+        it is served. Recorded in the audit trail as `custom_domain.created`.
+      security:
+        - managementToken: [create:custom_domains]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomDomainCreate'
+            examples:
+              CustomDomainCreate:
+                $ref: '#/components/examples/CustomDomainCreate'
+      responses:
+        '201':
+          description: The domain, pending.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomDomain'
+              examples:
+                CustomDomainPending:
+                  $ref: '#/components/examples/CustomDomainPending'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /api/v1/custom-domains/{custom_domain_id}:
+    parameters:
+      - $ref: '#/components/parameters/CustomDomainId'
+    get:
+      tags: [custom-domains]
+      operationId: getCustomDomain
+      summary: Get a custom domain
+      description: A custom domain of the tenant, its status and the record that proves it.
+      security:
+        - managementToken: [read:custom_domains]
+      responses:
+        '200':
+          description: The domain.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomDomain'
+              examples:
+                CustomDomain:
+                  $ref: '#/components/examples/CustomDomain'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [custom-domains]
+      operationId: deleteCustomDomain
+      summary: Delete a custom domain
+      description: |
+        The domain stops serving at once. Tokens issued on it stay the tenant's, but nothing answers
+        at its issuer any more. Recorded in the audit trail as `custom_domain.deleted`.
+      security:
+        - managementToken: [delete:custom_domains]
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/custom-domains/{custom_domain_id}/verify:
+    parameters:
+      - $ref: '#/components/parameters/CustomDomainId'
+    post:
+      tags: [custom-domains]
+      operationId: verifyCustomDomain
+      summary: Verify a custom domain
+      description: |
+        Look for the domain's `TXT` record now. Found holding its challenge, the domain is `verified`
+        and serves the tenant from then on, whatever it was (`pending`, failing or `lapsed`); then its
+        record is looked for again every day, and a domain whose record stays missing for seven days
+        is `lapsed`, serving nothing until it is verified again.
+
+        `409` when the record is not found (nothing changes: publish it, then ask again), when custom
+        domains are off on this server, or when another tenant's domain of that name serves. Recorded
+        in the audit trail as `custom_domain.verified` when the domain was not serving.
+      security:
+        - managementToken: [create:custom_domains]
+      responses:
+        '200':
+          description: The domain, verified.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomDomain'
+              examples:
+                CustomDomain:
+                  $ref: '#/components/examples/CustomDomain'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/organizations:
+    get:
+      tags: [organizations]
+      operationId: listOrganizations
+      summary: List organizations
+      description: List the tenant's organizations, newest first, optionally searching the name and the display name.
+      security:
+        - managementToken: [read:organizations]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        '200':
+          description: One page of organizations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationPage'
+              examples:
+                OrganizationPage:
+                  $ref: '#/components/examples/OrganizationPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [organizations]
+      operationId: createOrganization
+      summary: Create an organization
+      description: |
+        Make an organization in the tenant, with no members. Its `name` is unique in the tenant
+        (`409` when taken); its `display_name` is the name when none is given.
+
+        A `name` or `metadata` the rules refuse is `422`, pointing at the member.
+      security:
+        - managementToken: [create:organizations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationCreate'
+            examples:
+              OrganizationCreate:
+                $ref: '#/components/examples/OrganizationCreate'
+      responses:
+        '201':
+          description: The organization, with nobody in it yet.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+              examples:
+                Organization:
+                  $ref: '#/components/examples/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /api/v1/organizations/{organization_id}/branding:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      tags: [branding]
+      operationId: getOrganizationBranding
+      summary: Get an organization's branding
+      description: |
+        An organization's look on the sign-in pages of a request for it: its display name, which is the
+        organization's, then its own colours and logo. A value it never set is null: the pages take the
+        application's there, or the tenant's, or this server's.
+      security:
+        - managementToken: [read:branding]
+      responses:
+        '200':
+          description: The organization's look.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationBranding'
+              examples:
+                OrganizationBranding:
+                  $ref: '#/components/examples/OrganizationBranding'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [branding]
+      operationId: updateOrganizationBranding
+      summary: Update an organization's branding
+      description: |
+        Change an organization's accent colour or page backgrounds, under the tenant's rules: a member left
+        out is kept, a null one is cleared; a page background is refused (`422`, at its member) unless the
+        pages' text keeps a contrast of 4.5:1 on it. Its name is its display name, changed with the
+        organization (`PATCH /api/v1/organizations/{organization_id}`). The pages of a request naming the
+        organization wear it over the application's and the tenant's, value by value, from
+        `https://auth.{domain}/auth/branding/organizations/{organization_id}/style.css`. Recorded in the
+        audit trail as `branding.updated`, the organization as its target.
+      security:
+        - managementToken: [update:branding]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationBrandingUpdate'
+            examples:
+              OrganizationBrandingUpdate:
+                $ref: '#/components/examples/OrganizationBrandingUpdate'
+      responses:
+        '200':
+          description: The organization's look, as updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationBranding'
+              examples:
+                OrganizationBranding:
+                  $ref: '#/components/examples/OrganizationBranding'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /api/v1/organizations/{organization_id}/branding/logo:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      tags: [branding]
+      operationId: getOrganizationBrandingLogo
+      summary: Download an organization's logo
+      description: |
+        The image the pages of a request for the organization show, as it was recognised: PNG, JPEG or
+        WebP. `404` when it set none, or does not exist.
+      security:
+        - managementToken: [read:branding]
+      responses:
+        '200':
+          description: The image.
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+              examples:
+                ClientLogo:
+                  $ref: '#/components/examples/ClientLogo'
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [branding]
+      operationId: setOrganizationBrandingLogo
+      summary: Set an organization's logo
+      description: |
+        The organization's logo on the pages of a request for it, over the application's and the tenant's.
+        The body is the image itself, held to a logo's rules by its content: a PNG, JPEG or WebP image, 16
+        to 1024 pixels a side, at most 256 KiB; anything else, SVG included, is `422`. Served from
+        `https://auth.{domain}/auth/branding/organizations/{organization_id}/logo`. Recorded in the audit
+        trail as `branding.updated`, naming the field `logo`.
+      security:
+        - managementToken: [update:branding]
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+            examples:
+              ClientLogo:
+                $ref: '#/components/examples/ClientLogo'
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: Set. The organization's branding names the new image by its `logo_version`.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    delete:
+      tags: [branding]
+      operationId: removeOrganizationBrandingLogo
+      summary: Remove an organization's logo
+      description: |
+        The pages of a request for the organization show the application's logo again, or the tenant's,
+        or this server's. `404` when it has none.
+      security:
+        - managementToken: [update:branding]
+      responses:
+        '204':
+          description: Removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/organizations/{organization_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      tags: [organizations]
+      operationId: getOrganization
+      summary: Get an organization
+      description: Read one organization.
+      security:
+        - managementToken: [read:organizations]
+      responses:
+        '200':
+          description: The organization.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+              examples:
+                Organization:
+                  $ref: '#/components/examples/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [organizations]
+      operationId: updateOrganization
+      summary: Update an organization
+      description: |
+        Rename an organization, change its display name, or replace its `metadata` whole. Its id,
+        which tokens carry, never changes. A name another organization has is `409`.
+      security:
+        - managementToken: [update:organizations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationUpdate'
+            examples:
+              OrganizationUpdate:
+                $ref: '#/components/examples/OrganizationUpdate'
+      responses:
+        '200':
+          description: The organization, as updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+              examples:
+                OrganizationUpdated:
+                  $ref: '#/components/examples/OrganizationUpdated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    delete:
+      tags: [organizations]
+      operationId: deleteOrganization
+      summary: Delete an organization
+      description: Delete an organization, and every membership of it. Its people stay, as accounts of the tenant.
+      security:
+        - managementToken: [delete:organizations]
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/organizations/{organization_id}/members:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      tags: [organizations]
+      operationId: listOrganizationMembers
+      summary: List an organization's members
+      description: |
+        The people who belong to an organization, most recently joined first, as the users' list
+        shows them. Also needs `read:users` (403 without it): the members are accounts.
+      security:
+        - managementToken: [read:organizations]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: One page of users.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+              examples:
+                UserPage:
+                  $ref: '#/components/examples/UserPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [organizations]
+      operationId: addOrganizationMembers
+      summary: Add members
+      description: |
+        Make some people of the tenant members, of whichever connection.
+
+        Idempotent: adding a member changes nothing. Refused whole (404) when one of the users
+        does not exist.
+      security:
+        - managementToken: [update:organizations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserIds'
+            examples:
+              UserIds:
+                $ref: '#/components/examples/UserIds'
+      responses:
+        '204':
+          description: Every user named belongs to the organization.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /api/v1/organizations/{organization_id}/members/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/UserId'
+    delete:
+      tags: [organizations]
+      operationId: removeOrganizationMember
+      summary: Remove a member
+      description: |
+        Take a person out of an organization; they stay an account of the tenant.
+
+        Idempotent: the user does not belong afterwards, whether they did or not.
+      security:
+        - managementToken: [update:organizations]
+      responses:
+        '204':
+          description: The user does not belong to the organization.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/organizations/{organization_id}/members/{user_id}/roles:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [organizations]
+      operationId: listOrganizationMemberRoles
+      summary: List a member's roles
+      description: |
+        The roles given to a member within an organization, by name: what they hold there on
+        top of their roles everywhere in the tenant (`GET /api/v1/users/{user_id}/roles`). Not a
+        member is `404`.
+      security:
+        - managementToken: [read:roles]
+      responses:
+        '200':
+          description: The roles given within the organization.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Role'
+              examples:
+                Roles:
+                  $ref: '#/components/examples/Roles'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [organizations]
+      operationId: assignOrganizationMemberRoles
+      summary: Assign a member's roles
+      description: |
+        Give a member some of the tenant's roles within an organization: they hold them there,
+        as well as their roles everywhere, and lose them when they leave it.
+
+        Idempotent: giving one they hold there changes nothing. Refused whole (`404`) when the
+        user is no member or a role does not exist.
+      security:
+        - managementToken: [update:roles]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RolesToGive'
+            examples:
+              RoleIds:
+                $ref: '#/components/examples/RoleIds'
+      responses:
+        '204':
+          description: The member holds every role named within the organization.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /api/v1/organizations/{organization_id}/members/{user_id}/roles/{role_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/UserId'
+      - $ref: '#/components/parameters/RoleId'
+    delete:
+      tags: [organizations]
+      operationId: unassignOrganizationMemberRole
+      summary: Unassign a member's role
+      description: |
+        Take a role given within an organization from a member; one they hold everywhere in
+        the tenant stays. Idempotent: they do not hold it there afterwards, whether they did or
+        not.
+      security:
+        - managementToken: [update:roles]
+      responses:
+        '204':
+          description: The member does not hold the role within the organization.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3950,6 +4994,102 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /api/v1/tenants/{tenant_id}/keys:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [tenants]
+      operationId: getTenantKeys
+      summary: Get a tenant's provider keys
+      description: |
+        Which of a tenant's keys are kept at this server's provider (its KMS), by usage, named by their
+        references: the signing keys and the encryption keys on the provider of
+        `CLAVIA_SIGNING_BACKEND`, the SAML service provider's pair on the provider of
+        `CLAVIA_SAML_KEY_BACKEND`. A usage that is null is kept by this server, in the tenant's own
+        rows. The system tenant's keys are named by the settings, never here.
+
+        Only on the system tenant's management host: on another tenant's, `404`.
+      security:
+        - managementToken: [read:tenants]
+      responses:
+        '200':
+          description: The tenant's keys at the provider.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantKeys'
+              examples:
+                TenantKeys:
+                  $ref: '#/components/examples/TenantKeys'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [tenants]
+      operationId: setTenantKeys
+      summary: Set a tenant's provider keys
+      description: |
+        Name the keys a tenant keeps at this server's provider, by usage: the active key, the next one
+        (published, signing nothing yet) and the retired ones (still published, or still decrypting).
+        A usage named replaces that usage's references; one left out is unchanged. Rotating is moving
+        the references: the next becomes the active one, the active one retired. Once a usage's keys
+        are at the provider, they stay there, and the tenant's own keys of that usage are no longer used
+        nor managed: its key operations answer `409`, as the system tenant's do with a provider.
+
+        Each reference the tenant does not hold yet is checked first: in the provider's form (a key
+        version, never an alias); its public key read, an RSA key of 2048 bits or more; and for a
+        signing key, one signature made and verified. One that fails is `422` at its member
+        (`/signing/active`, `/encryption/retired/0`…). The SAML pair goes together: both keys, and a
+        next key for both or neither.
+
+        `409` for the system tenant, whose keys are the settings'; for a usage whose backend keeps its
+        keys in the database; for a key of the system tenant's; and for a key another tenant holds. A
+        key is compared by its public half, however its reference is spelled (a key's id or its ARN);
+        one key named for two usages is `422`. Recorded as `tenant.updated`, naming the usages changed,
+        never a reference.
+
+        Only on the system tenant's management host: on another tenant's, `404`.
+      security:
+        - managementToken: [update:tenants]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantKeysUpdate'
+            examples:
+              TenantKeysUpdate:
+                $ref: '#/components/examples/TenantKeysUpdate'
+      responses:
+        '200':
+          description: The tenant's keys at the provider, as set.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantKeys'
+              examples:
+                TenantKeys:
+                  $ref: '#/components/examples/TenantKeys'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
 components:
   securitySchemes:
     managementToken:
@@ -4006,6 +5146,15 @@ components:
             create:tenants: Create tenants, each with its own accounts, clients and keys (the system tenant's alone)
             update:tenants: Rename tenants (the system tenant's alone)
             delete:tenants: Delete tenants and everything of them (the system tenant's alone)
+            read:organizations: View organizations and who belongs to them
+            create:organizations: Create organizations
+            update:organizations: Modify organizations and who belongs to them
+            delete:organizations: Delete organizations
+            read:branding: View the look of this tenant's sign-in pages
+            update:branding: Modify the look of this tenant's sign-in pages
+            read:custom_domains: View the domains this tenant's sign-in pages are served on
+            create:custom_domains: Create and verify the domains this tenant's sign-in pages are served on
+            delete:custom_domains: Delete the domains this tenant's sign-in pages are served on
 
   headers:
     Location:
@@ -4152,6 +5301,20 @@ components:
       schema:
         type: string
         pattern: '^rol_[A-Za-z0-9]{16}$'
+    CustomDomainId:
+      name: custom_domain_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OrganizationId:
+      name: organization_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^org_[A-Za-z0-9]{16}$'
     RoleIdsFilter:
       name: ids
       in: query
@@ -4635,6 +5798,7 @@ components:
         mfa_policy: "optional"
         require_pushed_authorization_requests: false
         dpop_bound_access_tokens: false
+        organization_usage: "deny"
         claims:
           - name: "https://example.com/tenant"
             source: "app_metadata.tenant.id"
@@ -4676,6 +5840,7 @@ components:
         mfa_policy: "optional"
         require_pushed_authorization_requests: false
         dpop_bound_access_tokens: false
+        organization_usage: "deny"
         claims: []
         accent_color: null
         initiate_login_uri: null
@@ -4711,6 +5876,7 @@ components:
             mfa_policy: "optional"
             require_pushed_authorization_requests: false
             dpop_bound_access_tokens: false
+            organization_usage: "deny"
             claims: []
             accent_color: null
             initiate_login_uri: null
@@ -4742,6 +5908,7 @@ components:
             mfa_policy: "optional"
             require_pushed_authorization_requests: false
             dpop_bound_access_tokens: false
+            organization_usage: "deny"
             claims: []
             accent_color: null
             initiate_login_uri: null
@@ -4789,6 +5956,7 @@ components:
         mfa_policy: "optional"
         require_pushed_authorization_requests: false
         dpop_bound_access_tokens: false
+        organization_usage: "deny"
         claims: []
         accent_color: null
         initiate_login_uri: "https://reports.example.com/sign-in"
@@ -5275,6 +6443,175 @@ components:
       summary: Two people
       value:
         user_ids: ["3f8e2d1c-5b4a-4c9e-8d7f-6a5b4c3d2e1f", "9b2c7e4a-1d3f-4a6b-9c8e-2f1a0b3c4d5e"]
+    TenantKeysUpdate:
+      summary: Globex's signing keys, at AWS KMS
+      value:
+        signing:
+          active: "arn:aws:kms:eu-west-1:111122223333:key/9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f"
+          next: "arn:aws:kms:eu-west-1:111122223333:key/2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+    TenantKeys:
+      summary: Globex's keys
+      value:
+        signing:
+          active: "arn:aws:kms:eu-west-1:111122223333:key/9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f"
+          next: "arn:aws:kms:eu-west-1:111122223333:key/2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+          retired: []
+        encryption: null
+        saml_signing: null
+        saml_encryption: null
+    CustomDomainCreate:
+      summary: Acme Reports' sign-in host
+      value:
+        domain: "login.acme-reports.example"
+    CustomDomainPending:
+      summary: Acme Reports' sign-in host, added
+      value:
+        id: "6b1f9d2e-4c3a-4e8b-9a7d-2f5e8c1b0a93"
+        domain: "login.acme-reports.example"
+        status: "pending"
+        issuer: "https://login.acme-reports.example"
+        verification:
+          type: "TXT"
+          name: "_clavia-challenge.login.acme-reports.example"
+          value: "clavia-domain-verification=Hq7Lr2Vx9Kc4Np8Zt3Wd6Fm1Bs5Gy0Ja"
+        cname_target: "edge.example.com"
+        created_at: "2026-03-09T10:00:00Z"
+        verified_at: null
+        failing_since: null
+        lapsed_at: null
+    CustomDomain:
+      summary: Acme Reports' sign-in host, proven
+      value:
+        id: "6b1f9d2e-4c3a-4e8b-9a7d-2f5e8c1b0a93"
+        domain: "login.acme-reports.example"
+        status: "verified"
+        issuer: "https://login.acme-reports.example"
+        verification:
+          type: "TXT"
+          name: "_clavia-challenge.login.acme-reports.example"
+          value: "clavia-domain-verification=Hq7Lr2Vx9Kc4Np8Zt3Wd6Fm1Bs5Gy0Ja"
+        cname_target: "edge.example.com"
+        created_at: "2026-03-09T10:00:00Z"
+        verified_at: "2026-03-09T10:12:00Z"
+        failing_since: null
+        lapsed_at: null
+    CustomDomains:
+      summary: Acme Reports' sign-in host, proven
+      value:
+        - id: "6b1f9d2e-4c3a-4e8b-9a7d-2f5e8c1b0a93"
+          domain: "login.acme-reports.example"
+          status: "verified"
+          issuer: "https://login.acme-reports.example"
+          verification:
+            type: "TXT"
+            name: "_clavia-challenge.login.acme-reports.example"
+            value: "clavia-domain-verification=Hq7Lr2Vx9Kc4Np8Zt3Wd6Fm1Bs5Gy0Ja"
+          cname_target: "edge.example.com"
+          created_at: "2026-03-09T10:00:00Z"
+          verified_at: "2026-03-09T10:12:00Z"
+          failing_since: null
+          lapsed_at: null
+    Branding:
+      summary: Acme's look
+      value:
+        display_name: "Acme"
+        accent_color: "#0f766e"
+        page_background:
+          light: "#f7f4ee"
+          dark: null
+        logo_version: "3f1c2a9b8d7e6f50"
+        css_version: "7d6c5b4a39281706"
+    CustomCssUpdate:
+      summary: Squarer cards
+      value:
+        css: ".clavia-card { border-radius: 4px; }"
+    CustomCss:
+      summary: Squarer cards, as kept
+      value:
+        css: ".clavia-card {\n\tborder-radius: 4px;\n}"
+        version: "7d6c5b4a39281706"
+    BrandingUpdate:
+      summary: A name, a colour, and a light background
+      value:
+        display_name: "Acme"
+        accent_color: "#0f766e"
+        page_background:
+          light: "#f7f4ee"
+    OrganizationBranding:
+      summary: Initech's look
+      value:
+        display_name: "Initech"
+        accent_color: "#1f2a44"
+        page_background:
+          light: null
+          dark: null
+        logo_version: "9a8b7c6d5e4f3a2b"
+    OrganizationBrandingUpdate:
+      summary: A colour
+      value:
+        accent_color: "#1f2a44"
+    Organization:
+      summary: Acme Reports' customer Initech
+      value:
+        id: "org_K4q8Zt2Lm6Xp9Wd3"
+        name: "initech"
+        display_name: "Initech"
+        metadata:
+          plan: "enterprise"
+          region: "eu"
+        created_at: "2026-03-09T10:00:00Z"
+    OrganizationUpdated:
+      summary: Initech, renamed after its merger
+      value:
+        id: "org_K4q8Zt2Lm6Xp9Wd3"
+        name: "initrode"
+        display_name: "Initrode"
+        metadata:
+          plan: "enterprise"
+          region: "eu"
+        created_at: "2026-03-09T10:00:00Z"
+    Organizations:
+      summary: The organizations Ada belongs to
+      value:
+        - id: "org_K4q8Zt2Lm6Xp9Wd3"
+          name: "initech"
+          display_name: "Initech"
+          metadata:
+            plan: "enterprise"
+            region: "eu"
+          created_at: "2026-03-09T10:00:00Z"
+    OrganizationPage:
+      summary: Two customers of Acme Reports
+      value:
+        items:
+          - id: "org_P7n2Vb5Rc8Ys1Jh4"
+            name: "globex"
+            display_name: "Globex Corporation"
+            metadata: {}
+            created_at: "2026-03-11T14:30:00Z"
+          - id: "org_K4q8Zt2Lm6Xp9Wd3"
+            name: "initech"
+            display_name: "Initech"
+            metadata:
+              plan: "enterprise"
+              region: "eu"
+            created_at: "2026-03-09T10:00:00Z"
+        total: 2
+        page: 1
+        per_page: 50
+    OrganizationCreate:
+      summary: A customer of Acme Reports
+      value:
+        name: "initech"
+        display_name: "Initech"
+        metadata:
+          plan: "enterprise"
+          region: "eu"
+    OrganizationUpdate:
+      summary: A new name, after a merger
+      value:
+        name: "initrode"
+        display_name: "Initrode"
     EncryptionKeys:
       summary: The next key, the active key and the one it replaced
       value:
@@ -6379,6 +7716,10 @@ components:
               parameter:
                 type: string
                 description: The name of the parameter at fault, when the problem is one.
+              line:
+                type: integer
+                minimum: 1
+                description: The line at fault, beside its pointer, when the member is a text of lines (a stylesheet).
               detail:
                 type: string
 
@@ -6473,7 +7814,7 @@ components:
           format: uuid
         type:
           type: string
-          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, client.grant_revoked, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, signing_key.revoked, encryption_key.created, encryption_key.rotated, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled, webhook.enabled, tenant.created, tenant.updated, tenant.deleted]
+          enum: [authentication.succeeded, authentication.failed, session.ended, session.stepped_up, mfa.enrolled, mfa.removed, passkey.registered, passkey.renamed, passkey.removed, passkey.counter_regressed, consent.given, consent.refused, consent.withdrawn, device.approved, device.refused, token.issued, token.revoked, token.code_replayed, token.refresh_replayed, client.created, client.updated, client.deleted, client.secret_rotated, client.granted, client.grant_revoked, user.created, user.updated, user.deleted, user.identity_unlinked, user.roles_changed, user.signed_up, user.email_verified, user.password_reset, user.password_removed, user.password_link_sent, user.exported, role.created, role.updated, role.deleted, resource_server.created, resource_server.updated, resource_server.deleted, resource_server.authorization_enabled, resource_server.authorization_disabled, resource_server.authorization_model_written, connection.created, connection.updated, connection.deleted, signing_key.created, signing_key.rotated, signing_key.revoked, encryption_key.created, encryption_key.rotated, saml_key.generated, saml_key.rotated, initial_access_token.issued, initial_access_token.revoked, provisioning_token.issued, provisioning_token.revoked, webhook.created, webhook.updated, webhook.deleted, webhook.secret_rotated, webhook.tested, webhook.disabled, webhook.enabled, tenant.created, tenant.updated, tenant.deleted, organization.created, organization.updated, organization.deleted, organization.member_added, organization.member_removed, branding.updated, custom_domain.created, custom_domain.verified, custom_domain.lapsed, custom_domain.deleted]
         occurred_at:
           type: string
           format: date-time
@@ -6546,7 +7887,7 @@ components:
 
     AuditTargetType:
       type: string
-      enum: [user, client, resource_server, role, connection, signing_key, encryption_key, saml_key, initial_access_token, provisioning_token, webhook, tenant]
+      enum: [user, client, resource_server, role, connection, signing_key, encryption_key, saml_key, initial_access_token, provisioning_token, webhook, tenant, organization, custom_domain]
 
     SamlKey:
       description: A SAML service provider key, by its certificate; never its private half.
@@ -7470,7 +8811,14 @@ components:
       enum: [public, confidential]
     AuthMethod:
       type: string
-      enum: [none, client_secret_basic, client_secret_post]
+      description: >-
+        How the client proves itself at the token endpoint and every other endpoint that authenticates a client
+        (RFC 7591 §2). `none` for a public client; a confidential client uses its secret (`client_secret_basic`,
+        `client_secret_post`) or a key it registered (`private_key_jwt`, OIDC Core §9, RFC 7523 §2.2): a JWT it
+        signs, whose audience is the issuer. `private_key_jwt` needs `jwks` or `jwks_uri`; such a client is given
+        no secret, and one it held before proves nothing. Moving back to a secret method needs a secret: rotate
+        it first.
+      enum: [none, client_secret_basic, client_secret_post, private_key_jwt]
     GrantType:
       type: string
       enum: [authorization_code, client_credentials, refresh_token, 'urn:ietf:params:oauth:grant-type:device_code']
@@ -7498,7 +8846,7 @@ components:
         backchannel_logout_session_required, require_pkce, mfa_policy, require_pushed_authorization_requests,
         dpop_bound_access_tokens, accent_color, initiate_login_uri, jwks, request_object_signing_alg,
         request_object_encryption_alg, request_object_encryption_enc, require_signed_request_object, jwks_uri, logo_version, registration, created_at,
-        claims]
+        claims, organization_usage]
       properties:
         client_id:
           type: string
@@ -7550,6 +8898,8 @@ components:
             omit it (OAuth 2.1 §7.5.1).
         mfa_policy:
           $ref: '#/components/schemas/MfaPolicy'
+        organization_usage:
+          $ref: '#/components/schemas/OrganizationUsage'
         require_pushed_authorization_requests:
           type: boolean
           description: |
@@ -7793,7 +9143,7 @@ components:
         backchannel_logout_session_required, require_pkce, mfa_policy, require_pushed_authorization_requests,
         dpop_bound_access_tokens, accent_color, initiate_login_uri, jwks, request_object_signing_alg,
         request_object_encryption_alg, request_object_encryption_enc, require_signed_request_object, jwks_uri, logo_version, registration, created_at, claims,
-        client_secret]
+        organization_usage, client_secret]
       properties:
         client_id:
           type: string
@@ -7845,6 +9195,8 @@ components:
             omit it (OAuth 2.1 §7.5.1).
         mfa_policy:
           $ref: '#/components/schemas/MfaPolicy'
+        organization_usage:
+          $ref: '#/components/schemas/OrganizationUsage'
         require_pushed_authorization_requests:
           type: boolean
           description: |
@@ -7928,7 +9280,9 @@ components:
         client_secret:
           type: string
           nullable: true
-          description: Null for a public client, which has none.
+          description: >-
+            Null for a public client, which has none, and for one that proves itself with its key
+            (`private_key_jwt`), which needs none.
 
     ClientCreate:
       type: object
@@ -7996,6 +9350,8 @@ components:
             to true.
         mfa_policy:
           $ref: '#/components/schemas/MfaPolicy'
+        organization_usage:
+          $ref: '#/components/schemas/OrganizationUsage'
         require_pushed_authorization_requests:
           type: boolean
           description: |
@@ -8077,6 +9433,8 @@ components:
             carry a `nonce` (OAuth 2.1 §7.5.1); a public client is refused (422).
         mfa_policy:
           $ref: '#/components/schemas/MfaPolicy'
+        organization_usage:
+          $ref: '#/components/schemas/OrganizationUsage'
         require_pushed_authorization_requests:
           type: boolean
           description: |
@@ -8387,6 +9745,25 @@ components:
         tokens at the next one. Never on a system API (409). An application an operator registered,
         or one an initial access token let in, is not concerned.
 
+    OrganizationUsage:
+      type: string
+      enum: [deny, allow, require]
+      default: deny
+      description: |
+        Whether the application's authorization requests name an organisation (the `organization` parameter at
+        `/oauth2/authorize`, `/oauth2/par` and `/oauth2/device/code`, by its id or its name), so that its tokens
+        carry `org_id` and `org_name`.
+
+        - `deny`: they never do; a request naming one is refused (`invalid_request`).
+        - `allow`: a request may name one, of which the person must be a member (`access_denied` otherwise); one
+          naming none is for no organisation.
+        - `require`: every request is for one. A browser request naming none has the person choose among theirs
+          after signing in (`access_denied` when they belong to none); a device request must name one.
+
+        Roles are then counted with those given within the organisation, and the person's consent is asked for
+        it. It applies from the next authorization on; a refresh checks the membership again. Dynamic
+        registration never sets it.
+
     MfaPolicy:
       type: string
       enum: [optional, required, phishing_resistant]
@@ -8554,8 +9931,8 @@ components:
       required: [schema_version, type_definitions]
       description: |
         An OpenFGA authorization model in its JSON form, schema 1.1, kept as it was sent. It declares
-        `type user`. `user` and `client` have no relation of their own. `role` and `group` are exactly
-        `define member: [user]`.
+        `type user`. `user` and `client` have no relation of their own. `role`, `group` and
+        `organization` are exactly `define member: [user]`.
       properties:
         schema_version:
           type: string
@@ -9407,6 +10784,396 @@ components:
             type: string
             format: uuid
 
+    OrganizationName:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9_-]{0,49}$'
+      description: |
+        What a person or a link types, unique in the tenant: 1 to 50 of `a-z`, `0-9`, `-` and
+        `_`, starting with a letter or a digit.
+
+    OrganizationDisplayName:
+      type: string
+      minLength: 1
+      maxLength: 255
+      description: What pages show, on one line.
+
+    OrganizationMetadata:
+      type: object
+      additionalProperties: true
+      description: |
+        Facts operators keep about the organization (a plan, a region, a customer number); `{}`
+        when none. The rules of a user's `app_metadata`: at most 16 KiB encoded, five levels of
+        objects and lists, and keys of 1 to 64 letters, digits, `_` or `-` at every level, which
+        come back sorted. Replaced whole. Facts, never secrets.
+
+    KeyReferences:
+      type: object
+      nullable: true
+      additionalProperties: false
+      required: [active, next, retired]
+      description: |
+        A usage's keys at the provider, by the references the provider knows them by: an AWS KMS key
+        ARN, a Google Cloud KMS key version's name, an Azure Key Vault key's URL with its version.
+        Null when this server keeps the usage's keys.
+      properties:
+        active:
+          $ref: '#/components/schemas/KeyReference'
+        next:
+          type: string
+          nullable: true
+          pattern: '^[!-~]{1,512}$'
+          description: The key promoted next, published beside the active one; null for none.
+        retired:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/KeyReference'
+          description: |
+            Keys replaced, newest first: a signing key still published, an encryption key still
+            decrypting, while they are listed. A SAML signing key keeps none.
+
+    KeyReferencesUpdate:
+      type: object
+      additionalProperties: false
+      required: [active]
+      properties:
+        active:
+          $ref: '#/components/schemas/KeyReference'
+        next:
+          type: string
+          nullable: true
+          pattern: '^[!-~]{1,512}$'
+        retired:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/KeyReference'
+
+    KeyReference:
+      type: string
+      pattern: '^[!-~]{1,512}$'
+      description: What the provider calls one key version, never an alias. Never published.
+
+    TenantKeys:
+      type: object
+      additionalProperties: false
+      required: [signing, encryption, saml_signing, saml_encryption]
+      properties:
+        signing:
+          allOf:
+            - $ref: '#/components/schemas/KeyReferences'
+          description: The keys tokens are signed with; null when this server keeps them.
+        encryption:
+          allOf:
+            - $ref: '#/components/schemas/KeyReferences'
+          description: The keys request objects are encrypted to; null when this server keeps them.
+        saml_signing:
+          allOf:
+            - $ref: '#/components/schemas/KeyReferences'
+          description: The SAML service provider's signing key; null when this server keeps the pair.
+        saml_encryption:
+          allOf:
+            - $ref: '#/components/schemas/KeyReferences'
+          description: The SAML service provider's encryption key; null when this server keeps the pair.
+
+    TenantKeysUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        signing:
+          $ref: '#/components/schemas/KeyReferencesUpdate'
+        encryption:
+          $ref: '#/components/schemas/KeyReferencesUpdate'
+        saml_signing:
+          $ref: '#/components/schemas/KeyReferencesUpdate'
+        saml_encryption:
+          $ref: '#/components/schemas/KeyReferencesUpdate'
+
+    CustomDomain:
+      type: object
+      additionalProperties: false
+      required: [id, domain, status, issuer, verification, cname_target, created_at, verified_at, failing_since,
+        lapsed_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        domain:
+          $ref: '#/components/schemas/CustomDomainName'
+        status:
+          type: string
+          enum: [pending, verified, lapsed]
+          description: |
+            `pending` until its record is found, serving nothing; `verified`, serving the tenant;
+            `lapsed` once its record stayed missing for seven days, serving nothing until verified again.
+        issuer:
+          type: string
+          description: |
+            The issuer of what is issued on the domain, as its discovery document states it: each host
+            is an issuer of its own.
+        verification:
+          type: object
+          additionalProperties: false
+          required: [type, name, value]
+          description: The record that proves the tenant controls the domain, to publish in its zone.
+          properties:
+            type:
+              type: string
+              enum: [TXT]
+            name:
+              type: string
+              description: The record's name, `_clavia-challenge.` before the domain.
+            value:
+              type: string
+              pattern: '^clavia-domain-verification=[A-Za-z0-9]{32}$'
+        cname_target:
+          type: string
+          nullable: true
+          description: |
+            The host the domain's `CNAME` points at, this server's edge; null when custom domains are off
+            on this server.
+        created_at:
+          type: string
+          format: date-time
+        verified_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When its record was last found when asked; null when it never was.
+        failing_since:
+          type: string
+          format: date-time
+          nullable: true
+          description: Since when a verified domain's record has been missing; null while it is found.
+        lapsed_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was switched off, its record missing for seven days; null otherwise.
+
+    CustomDomainName:
+      type: string
+      minLength: 4
+      maxLength: 253
+      pattern: '^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
+      description: |
+        A host name of two labels or more, without a trailing dot, kept in lower case; an
+        internationalised name in its ASCII form (`xn--…`).
+
+    CustomDomainCreate:
+      type: object
+      additionalProperties: false
+      required: [domain]
+      properties:
+        domain:
+          $ref: '#/components/schemas/CustomDomainName'
+
+    Branding:
+      type: object
+      additionalProperties: false
+      required: [display_name, accent_color, page_background, logo_version, css_version]
+      properties:
+        display_name:
+          type: string
+          nullable: true
+          description: The name the pages show above their heading; null for none.
+        accent_color:
+          type: string
+          nullable: true
+          pattern: '^#[0-9a-f]{6}$'
+          description: The pages' colour (see `AccentColor`); null for this server's.
+        page_background:
+          $ref: '#/components/schemas/PageBackgrounds'
+        logo_version:
+          type: string
+          nullable: true
+          pattern: '^[0-9a-f]{16}$'
+          description: What the pages name the logo by, read at `GET /api/v1/branding/logo`; null for none.
+        css_version:
+          type: string
+          nullable: true
+          pattern: '^[0-9a-f]{16}$'
+          description: What the pages name the tenant's own stylesheet by, read at `GET /api/v1/branding/css`; null for none.
+
+    PageBackgrounds:
+      type: object
+      additionalProperties: false
+      required: [light, dark]
+      description: The colour behind the pages' card in each colour scheme; null for this server's.
+      properties:
+        light:
+          type: string
+          nullable: true
+          pattern: '^#[0-9a-f]{6}$'
+        dark:
+          type: string
+          nullable: true
+          pattern: '^#[0-9a-f]{6}$'
+
+    CustomCss:
+      type: object
+      additionalProperties: false
+      required: [css, version]
+      properties:
+        css:
+          type: string
+          description: The stylesheet as it is served, inside the cascade layer `tenant`.
+        version:
+          type: string
+          pattern: '^[0-9a-f]{16}$'
+          description: What the pages name it by.
+
+    CustomCssUpdate:
+      type: object
+      additionalProperties: false
+      required: [css]
+      properties:
+        css:
+          type: string
+          minLength: 1
+          description: The stylesheet; at most 32 KiB, held to the allowlist the operation describes.
+
+    OrganizationBranding:
+      type: object
+      additionalProperties: false
+      required: [display_name, accent_color, page_background, logo_version]
+      properties:
+        display_name:
+          type: string
+          description: The organization's display name, which the pages show for it.
+        accent_color:
+          type: string
+          nullable: true
+          pattern: '^#[0-9a-f]{6}$'
+          description: The pages' colour for it (see `AccentColor`); null for the next level's.
+        page_background:
+          $ref: '#/components/schemas/PageBackgrounds'
+        logo_version:
+          type: string
+          nullable: true
+          pattern: '^[0-9a-f]{16}$'
+          description: What the pages name its logo by; null for none.
+
+    OrganizationBrandingUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        accent_color:
+          type: string
+          nullable: true
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: '`#` and six hexadecimal digits, kept in lower case; null for the next level''s.'
+        page_background:
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          description: Either scheme's colour, held to the tenant's rule, or null for the next level's.
+          properties:
+            light:
+              type: string
+              nullable: true
+              pattern: '^#[0-9A-Fa-f]{6}$'
+            dark:
+              type: string
+              nullable: true
+              pattern: '^#[0-9A-Fa-f]{6}$'
+
+    BrandingUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        display_name:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 255
+          description: Up to 255 characters on one line; null clears it.
+        accent_color:
+          type: string
+          nullable: true
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: '`#` and six hexadecimal digits, kept in lower case; null gives the pages this server''s back.'
+        page_background:
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          description: |
+            Either scheme's colour, `#` and six hexadecimal digits, or null for this server's; a scheme left
+            out is kept. Refused unless the pages' text keeps 4.5:1 on it: dark text on the light one, light
+            text on the dark one.
+          properties:
+            light:
+              type: string
+              nullable: true
+              pattern: '^#[0-9A-Fa-f]{6}$'
+            dark:
+              type: string
+              nullable: true
+              pattern: '^#[0-9A-Fa-f]{6}$'
+
+    Organization:
+      type: object
+      additionalProperties: false
+      required: [id, name, display_name, metadata, created_at]
+      properties:
+        id:
+          type: string
+          pattern: '^org_[A-Za-z0-9]{16}$'
+          description: Never changes; what tokens carry.
+        name:
+          $ref: '#/components/schemas/OrganizationName'
+        display_name:
+          $ref: '#/components/schemas/OrganizationDisplayName'
+        metadata:
+          $ref: '#/components/schemas/OrganizationMetadata'
+        created_at:
+          type: string
+          format: date-time
+
+    OrganizationPage:
+      description: One page of organizations, newest first.
+      type: object
+      additionalProperties: false
+      required: [items, total, page, per_page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Organization'
+        total:
+          $ref: '#/components/schemas/Total'
+        page:
+          $ref: '#/components/schemas/PageNumber'
+        per_page:
+          $ref: '#/components/schemas/PerPage'
+
+    OrganizationCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          $ref: '#/components/schemas/OrganizationName'
+        display_name:
+          $ref: '#/components/schemas/OrganizationDisplayName'
+        metadata:
+          $ref: '#/components/schemas/OrganizationMetadata'
+
+    OrganizationUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          $ref: '#/components/schemas/OrganizationName'
+        display_name:
+          $ref: '#/components/schemas/OrganizationDisplayName'
+        metadata:
+          $ref: '#/components/schemas/OrganizationMetadata'
+
     RoleIds:
       type: object
       additionalProperties: false
@@ -9416,6 +11183,20 @@ components:
           type: array
           maxItems: 100
           description: Every role the user is to hold; empty takes them all away.
+          items:
+            type: string
+            pattern: '^rol_[A-Za-z0-9]{16}$'
+
+    RolesToGive:
+      type: object
+      additionalProperties: false
+      required: [role_ids]
+      properties:
+        role_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: The roles to give, on top of those held already.
           items:
             type: string
             pattern: '^rol_[A-Za-z0-9]{16}$'
