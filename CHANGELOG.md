@@ -7,6 +7,12 @@ the Clavia release it is generated from and tested against.
 
 ## [Unreleased]
 
+### Added
+
+- **A violation's line**: `ProblemDetail.line`, counted from 1, where Clavia points a refusal at a line of a text it
+  reads line by line: a tenant's stylesheet (`branding.setCustomCss`), each fault at `/css` with its line. It was left
+  out before. Additive.
+
 ## [0.21.0] - 2026-12-17
 
 The Management client is generated from Clavia 0.21.0 (was 0.17.1), for Clavia's dashboard: organizations, branding,

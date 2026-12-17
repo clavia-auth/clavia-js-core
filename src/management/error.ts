@@ -1,11 +1,13 @@
 /**
  * One violation a problem document lists: where (`pointer` into the body, RFC 6901, or the `parameter` at
- * fault) and why.
+ * fault) and why; `line`, counted from 1, where the member is a text Clavia reads line by line (a tenant's
+ * stylesheet, `PUT /branding/css`, each refusal at `/css` with its line).
  */
 export interface ProblemDetail {
   readonly detail: string;
   readonly pointer?: string;
   readonly parameter?: string;
+  readonly line?: number;
 }
 
 /** What a {@link ManagementError} is made from. */
@@ -141,6 +143,7 @@ function problemDetails(errors: unknown): ProblemDetail[] {
     detail: typeof error.detail === "string" ? error.detail : "Invalid.",
     ...(typeof error.pointer === "string" ? { pointer: error.pointer } : {}),
     ...(typeof error.parameter === "string" ? { parameter: error.parameter } : {}),
+    ...(typeof error.line === "number" && Number.isInteger(error.line) && error.line > 0 ? { line: error.line } : {}),
   }));
 }
 
