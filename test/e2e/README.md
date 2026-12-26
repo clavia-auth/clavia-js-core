@@ -11,7 +11,8 @@ and against `edge` (`.github/workflows/e2e.yml`).
   machine clients: a JWT access token, an opaque one by introspection (and refused once revoked), a DPoP-bound one
   with its proof (and refused replayed, or sent as `Bearer`), a token for another API, a tampered one, a scope it
   lacks, and no credentials at all. Its APIs and clients are registered through the Management API, and granted
-  from Clavia's shell (`docker compose … exec php php bin/clavia clients:grant`), the only way a grant is written.
+  from Clavia's shell (`docker compose … exec`, `CLAVIA_E2E_CONSOLE`), the only way a grant is written. Its DPoP checks
+  run when the issuer's discovery names DPoP algorithms, and are skipped otherwise.
 - `sign-in.test.ts`: the example application of `examples/core`, run as its own processes, driven by Chromium
   through Clavia's own pages. It signs in, refreshes an access token past its lifetime, makes one refresh for
   twenty calls at once across two processes (and the session survives), and signs out at Clavia.
@@ -60,6 +61,7 @@ is needed. What they read, with its default:
 | `CLAVIA_E2E_CA`         | `$CLAVIA_E2E_WORK/rootCA.pem` | the CA of the stack's certificate                    |
 | `CLAVIA_E2E_SEED`       | `$CLAVIA_E2E_WORK/seed.txt`   | `seed-dev`'s output, with the machine client         |
 | `CLAVIA_E2E_REDIS_URL`  | none: the sign-in test skips  | the Redis the example keeps its sessions in          |
+| `CLAVIA_E2E_CONSOLE`    | `php php bin/clavia`          | the stack's service, then Clavia's console command   |
 
 With Clavia's development stack already on ports 80 and 443, move this one:
 `CLAVIA_E2E_HTTP_PORT=18080 CLAVIA_E2E_HTTPS_PORT=18443 clavia/test/e2e/up.sh`, then
@@ -70,6 +72,10 @@ the test starts (`test/e2e/support/browser.ts`), which tunnels every connection 
 `CLAVIA_E2E_ADDRESS:CLAVIA_E2E_HTTPS_PORT`: so it works on moved ports too, with no `/etc/hosts` entry. The
 example application, on `http://localhost`, is reached directly. Chromium trusts the stack's certificate by its
 public key (`--ignore-certificate-errors-spki-list`), and nothing else that is not trusted already.
+
+**Against clavia-server**, Clavia rebuilt in Go, the stack is its own `test/e2e` (`up.sh` alike), its console
+`CLAVIA_E2E_CONSOLE="clavia /clavia"`. Its workflow runs the API checks and the Management API's client credentials
+check here as one of its gates, the others as its milestones bring what they need (people, sign-in, DPoP).
 
 The stack is shared by the whole run and never wiped: each test makes what it needs under a name no
 other run uses.

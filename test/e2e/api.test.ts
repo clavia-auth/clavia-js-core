@@ -2,15 +2,23 @@
 // API on the core alone accepts a JWT access token, an opaque one by introspection and a DPoP-bound one, as Clavia
 // issues them to a machine client, and refuses what it must, each with its challenge. Nothing here is faked.
 
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { resolve } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { dpopProver, type DpopProver } from "../../src/testing/index.js";
 import { type Example, freePort, startExample } from "./support/example.js";
-import { address, caPath, DOMAIN, httpsPort, ISSUER, management, setting, stackFetch, work } from "./support/stack.js";
+import {
+  address,
+  caPath,
+  claviaConsole,
+  DOMAIN,
+  httpsPort,
+  ISSUER,
+  management,
+  setting,
+  stackFetch,
+} from "./support/stack.js";
 
 const api = management();
 const cleanup: (() => Promise<unknown>)[] = [];
@@ -20,33 +28,15 @@ const jwtApi = `https://jwt-${run}.api.${DOMAIN}`;
 const opaqueApi = `https://opaque-${run}.api.${DOMAIN}`;
 let machine: { clientId: string; clientSecret: string };
 let dpopMachine: { clientId: string; clientSecret: string };
+/** Whether the issuer binds tokens with DPoP: its discovery names the algorithms of a proof (RFC 9449 §5.1). */
+let dpopAdvertised: boolean;
 let jwtUrl: string;
 let opaqueUrl: string;
 let prover: DpopProver;
 
 /** Grants are written from Clavia's shell only (clavia's docs/guides/getting-a-token.md): `clients:grant`. */
 function grant(clientId: string, audience: string, scope: string): void {
-  const compose = resolve(work, "..", "compose.yaml");
-  execFileSync(
-    "docker",
-    [
-      "compose",
-      "-f",
-      compose,
-      "exec",
-      "-T",
-      "php",
-      "php",
-      "bin/clavia",
-      "clients:grant",
-      clientId,
-      "--audience",
-      audience,
-      "--scope",
-      scope,
-    ],
-    { stdio: "pipe" },
-  );
+  claviaConsole("clients:grant", clientId, "--audience", audience, "--scope", scope);
 }
 
 async function machineClient(dpop: boolean): Promise<{ clientId: string; clientSecret: string }> {
@@ -153,13 +143,19 @@ beforeAll(async () => {
     });
     cleanup.push(() => api.resourceServers.delete(created.id));
   }
+  const discovery = (await (await stackFetch(`${ISSUER}/.well-known/openid-configuration`)).json()) as {
+    dpop_signing_alg_values_supported?: string[];
+  };
+  dpopAdvertised = (discovery.dpop_signing_alg_values_supported ?? []).length > 0;
   machine = await machineClient(false);
-  dpopMachine = await machineClient(true);
   // Reading only: writing reports is never granted, so a route that writes them refuses.
   grant(machine.clientId, jwtApi, "read:reports");
   grant(machine.clientId, opaqueApi, "read:reports");
-  grant(dpopMachine.clientId, jwtApi, "read:reports");
-  prover = await dpopProver();
+  if (dpopAdvertised) {
+    dpopMachine = await machineClient(true);
+    grant(dpopMachine.clientId, jwtApi, "read:reports");
+    prover = await dpopProver();
+  }
 
   jwtUrl = await startApi(jwtApi, false);
   opaqueUrl = await startApi(opaqueApi, true);
@@ -209,7 +205,11 @@ describe("@clavia-auth/core/api, on Clavia's stack", () => {
     expect(refused.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
   });
 
-  it("accepts a DPoP-bound token with its proof, and refuses the proof replayed or the token as Bearer", async () => {
+  it("accepts a DPoP-bound token with its proof, and refuses the proof replayed or the token as Bearer", async (test) => {
+    // An issuer that names no DPoP algorithm binds nothing (clavia-server before its DPoP milestone): skipped.
+    if (!dpopAdvertised) {
+      test.skip();
+    }
     const bound = await token(dpopMachine, jwtApi, prover);
     const proof = await prover.proof({ method: "GET", url: `${jwtUrl}/reports`, accessToken: bound });
 
