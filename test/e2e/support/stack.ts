@@ -1,7 +1,9 @@
 // Where Clavia's end-to-end stack is, and how to reach it: the settings test/e2e/README.md lists, as clavia's own
 // Stack.php reads them.
 
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import { Agent, buildConnector, fetch as undiciFetch } from "undici";
 
@@ -24,6 +26,24 @@ export const httpsPort = setting("CLAVIA_E2E_HTTPS_PORT", "443");
 export const caPath = setting("CLAVIA_E2E_CA", `${work}/rootCA.pem`);
 /** The stack's certificate, for `*.clavia.test`. */
 export const certificatePath = `${work}/certs/${DOMAIN}.pem`;
+
+/**
+ * How Clavia's console is run in the stack: the compose service, then the command, space-separated. clavia's PHP
+ * server is `php php bin/clavia`; clavia-server's `clavia /clavia`.
+ */
+const consoleCommand = setting("CLAVIA_E2E_CONSOLE", "php php bin/clavia")
+  .split(" ")
+  .filter((part) => part !== "");
+
+/** Runs Clavia's console in the stack (`docker compose … exec`), as an operator does on the server, and its output. */
+export function claviaConsole(...args: string[]): string {
+  const compose = resolve(work, "..", "compose.yaml");
+
+  return execFileSync("docker", ["compose", "-f", compose, "exec", "-T", ...consoleCommand, ...args], {
+    stdio: "pipe",
+    encoding: "utf8",
+  });
+}
 
 /** The machine client `seed-dev` printed (`curl -u 'id:secret' …`): the one holding every management scope. */
 export function machineClient(): { clientId: string; clientSecret: string } {

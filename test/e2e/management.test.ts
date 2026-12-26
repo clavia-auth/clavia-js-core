@@ -66,16 +66,17 @@ describe("the Management API, on Clavia's stack", () => {
       },
     });
 
-    const page = await supplied.users.list({ q: email });
+    // Its own client, which every Clavia has: this call needs no person made first.
+    const page = await supplied.clients.list({ q: clientId });
 
-    expect(page.items.map((user) => user.email)).toContain(email);
+    expect(page.items.map((found) => found.client_id)).toContain(clientId);
     expect(asked).toBe(1);
     const refused: unknown = await createManagementClient({
       baseUrl: `https://management.${DOMAIN}/api/v1`,
       fetch: stackFetch,
       accessToken: () => "not-a-token",
     })
-      .users.list()
+      .clients.list()
       .catch((reason: unknown) => reason);
     expect((refused as ManagementError).status).toBe(401);
   });
